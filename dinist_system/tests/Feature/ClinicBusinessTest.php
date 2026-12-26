@@ -260,6 +260,78 @@ class ClinicBusinessTest extends TestCase
         $this->postJson('/clinic/telegram/appointments/'.$id.'/requests', ['type' => 'cancellation'], $this->telegramHeader('67890'))->assertNotFound();
     }
 
+    public function test_telegram_patient_flow_from_registration_to_paid_treatment(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        Http::fake(['https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 123]])]);
+        $receptionist = $this->actor('receptionist');
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        $patient = $this->patient();
+        $service = $this->service();
+        $telegram = $this->telegramHeader();
+        $this->getJson('/clinic/telegram/profile', $telegram)->assertForbidden();
+
+        $expired = $this->createRecord('access-codes', ['patient_id' => $patient['id'], 'expires_hours' => 1]);
+        DB::table('clinic_access_codes')->where('id', $expired['id'])->update(['expires_at' => now()->subMinute()]);
+        $this->postJson('/clinic/telegram/activate', ['code' => $expired['activation_code']], $telegram)->assertUnprocessable();
+        $this->postJson('/clinic/telegram/activate', ['code' => 'bad'], $telegram)->assertUnprocessable();
+        $access = $this->createRecord('access-codes', ['patient_id' => $patient['id'], 'expires_hours' => 1]);
+        $this->postJson('/clinic/telegram/activate', ['code' => $access['activation_code']], $telegram)->assertOk();
+        $this->postJson('/clinic/telegram/activate', ['code' => $access['activation_code']], $telegram)->assertUnprocessable();
+
+        $day = app(ClinicSettings::class)->now()->addDays(2);
+        $this->createRecord('working-hours', ['doctor_id' => $doctor->id, 'weekday' => $day->dayOfWeek, 'start_time' => '09:00', 'end_time' => '12:00', 'status' => 'active']);
+        $slot = ['doctor_id' => $doctor->id, 'service_id' => $service['id'], 'appointment_date' => $day->toDateString()];
+        $availability = '/clinic/telegram/availability?'.http_build_query($slot);
+        $this->getJson($availability, $telegram)->assertOk()->assertJsonPath('data.0', ['start_time' => '09:00', 'end_time' => '09:30']);
+        $booking = [...$slot, 'start_time' => '09:00', 'end_time' => '09:15'];
+        $appointment = $this->postJson('/clinic/telegram/appointments', $booking, $telegram)
+            ->assertCreated()->assertJsonPath('data.end_time', '09:30')->assertJsonPath('data.status', 'pending')
+            ->assertJsonMissingPath('data.telegram_chat_id')->json('data.id');
+        $this->postJson('/clinic/telegram/appointments', $booking, $telegram)->assertUnprocessable()->assertJsonValidationErrors('start_time');
+        $this->getJson($availability, $telegram)->assertOk()->assertJsonMissing(['start_time' => '09:00', 'end_time' => '09:30'])
+            ->assertJsonPath('data.0.start_time', '09:30');
+
+        $this->postJson("/admin/appointments/$appointment/decision", ['decision' => 'approve'])->assertOk();
+        $this->getJson('/clinic/telegram/appointments', $telegram)->assertOk()->assertJsonPath('data.0.status', 'confirmed');
+        $this->artisan('clinic:notifications')->assertSuccessful();
+        $this->assertDatabaseHas('clinic_notification_logs', ['appointment_id' => $appointment, 'event' => 'approved', 'status' => 'sent']);
+        Http::assertSent(fn ($request) => (string) $request['chat_id'] === '12345' && str_contains($request['text'], 'confirmed'));
+
+        $changeSlots = $availability.'&appointment_id='.$appointment;
+        $this->getJson($changeSlots, $telegram)->assertOk()->assertJsonPath('data.1.start_time', '09:15');
+        $requests = "/clinic/telegram/appointments/$appointment/requests";
+        $this->postJson($requests, ['type' => 'reschedule', 'requested_date' => $day->toDateString(),
+            'requested_start_time' => '09:15', 'requested_end_time' => '09:45'], $telegram)
+            ->assertOk()->assertJsonPath('data.start_time', '09:00')->assertJsonPath('data.request_type', 'reschedule');
+        $this->postJson("/admin/appointments/$appointment/decision", ['decision' => 'approve'])
+            ->assertOk()->assertJsonPath('data.start_time', '09:15');
+        $this->postJson($requests, ['type' => 'cancellation'], $telegram)->assertOk()
+            ->assertJsonPath('data.status', 'confirmed')->assertJsonPath('data.request_type', 'cancellation');
+        $this->postJson("/admin/appointments/$appointment/decision", ['decision' => 'decline'])->assertOk();
+
+        $this->actingAs($doctor)->postJson("/admin/appointments/$appointment/complete", ['notes' => 'Private clinical note'])->assertOk();
+        $invoice = DB::table('clinic_invoices')->where('appointment_id', $appointment)->value('id');
+        $this->actingAs($receptionist);
+        $this->createRecord('payments', ['invoice_id' => $invoice, 'amount_cents' => '40.00', 'method' => 'cash', 'paid_on' => now()->toDateString()]);
+        $this->getJson('/clinic/telegram/treatments', $telegram)->assertOk()->assertJsonPath('data.0.service', 'Dental cleaning')
+            ->assertJsonMissingPath('data.0.notes');
+        $this->getJson('/clinic/telegram/invoices', $telegram)->assertOk()->assertJsonPath('data.0.paid_cents', 4000)
+            ->assertJsonPath('data.0.balance_cents', 6000)->assertJsonPath('balances.0.balance_cents', 6000)
+            ->assertJsonMissingPath('data.0.commission_bps');
+
+        $other = $this->patient();
+        DB::table('clinic_patients')->where('id', $other['id'])->update(['telegram_user_id' => '67890']);
+        $otherTelegram = $this->telegramHeader('67890');
+        $this->getJson($changeSlots, $otherTelegram)->assertNotFound();
+        $this->getJson('/clinic/telegram/treatments', $otherTelegram)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/clinic/telegram/invoices', $otherTelegram)->assertOk()->assertJsonCount(0, 'data')->assertJsonCount(0, 'balances');
+        $this->getJson('/clinic/telegram/profile?patient_id='.$other['id'], $telegram)->assertOk()->assertJsonPath('data.id', $patient['id']);
+        $this->patchJson('/clinic/telegram/profile', ['patient_id' => $other['id'], 'phone' => '099999999'], $telegram)
+            ->assertOk()->assertJsonPath('data.phone', '099999999');
+        $this->assertDatabaseHas('clinic_patients', ['id' => $other['id'], 'phone' => '012345678']);
+    }
+
     public function test_completion_creates_one_treatment_and_invoice_with_service_rate_snapshot(): void
     {
         $this->actor();

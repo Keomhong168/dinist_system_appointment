@@ -181,3 +181,138 @@ html::-webkit-scrollbar,body::-webkit-scrollbar{display:none}
 .is-resizing .sidebar,.is-resizing .main{transition:none}
 .is-collapsed .sidebar-resize-handle{display:none}
 @media(max-width:800px){.sidebar-resize-handle{display:none}}
+
+/* Patient portal entry shown when the page is opened in a browser. */
+.patient-entry {
+    --entry-ink: #16383a;
+    --entry-muted: #456264;
+    --entry-teal: #075b54;
+    --entry-line: #d6e6e2;
+    max-width: 980px;
+    gap: clamp(28px, 5vw, 62px);
+    padding: 18px 0 clamp(36px, 7vw, 86px);
+    color: var(--entry-ink);
+    font-size: 15px;
+    line-height: 1.7;
+}
+.patient-entry-header, .patient-entry-brand, .patient-entry-languages {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.patient-entry-header { justify-content: space-between; flex-wrap: wrap; }
+.patient-entry-brand { font-size: 17px; font-weight: 700; }
+.patient-entry-mark {
+    display: grid;
+    width: 42px;
+    aspect-ratio: 1;
+    place-items: center;
+    background: var(--entry-teal);
+    border-radius: 13px;
+    color: white;
+}
+.patient-entry-mark svg { width: 24px; }
+.patient-entry-languages {
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--entry-line);
+    border-radius: 14px;
+    background: white;
+}
+.patient-entry-languages a {
+    display: grid;
+    min-height: 44px;
+    place-items: center;
+    padding: 0 12px;
+    border-radius: 10px;
+    color: var(--entry-muted);
+    font-weight: 600;
+    text-decoration: none;
+}
+.patient-entry-languages a[aria-current="page"], .patient-entry-languages a:hover {
+    background: #e4f2ed;
+    color: var(--entry-teal);
+}
+.patient-entry-card {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    overflow: hidden;
+    border: 1px solid var(--entry-line);
+    border-radius: 28px;
+    background: white;
+    box-shadow: 0 20px 48px #173c3812;
+}
+.patient-entry-art {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    min-height: 170px;
+    place-items: center;
+    overflow: hidden;
+    color: white;
+    background: radial-gradient(ellipse at 75% 16%, #268879, transparent 65%), #0a4644;
+}
+.patient-entry-art::before, .patient-entry-art::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: min(75%, 280px);
+    aspect-ratio: 1;
+    border: 1px solid #c9eee35c;
+    border-radius: 50%;
+}
+.patient-entry-art::after { width: min(97%, 360px); border-color: #c9eee32b; }
+.patient-entry-plane {
+    display: grid;
+    width: clamp(88px, 14vw, 140px);
+    aspect-ratio: 1;
+    place-items: center;
+    border: 1px solid #ffffff6b;
+    border-radius: 34%;
+    background: linear-gradient(147deg, #ffffff36, #ffffff0b);
+    box-shadow: 0 22px 40px #062b2d67;
+}
+.patient-entry-plane svg { width: 58%; }
+.patient-entry-content { display: grid; align-content: center; gap: 16px; padding: clamp(24px, 5vw, 56px); }
+.patient-entry-content h1, .patient-entry-content p, .patient-entry-steps { margin: 0; }
+.patient-entry-content h1 { font-size: clamp(26px, 4vw, 44px); line-height: 1.6; }
+.patient-entry-content p { color: var(--entry-muted); }
+.patient-entry-steps { padding-inline-start: 1.5em; }
+.patient-entry-steps li + li { margin-block-start: 6px; }
+.patient-entry-steps li::marker { color: var(--entry-teal); font-weight: 700; }
+.patient-entry-note { padding: 12px 15px; border-radius: 12px; background: #eef7f3; }
+.patient-entry-button {
+    display: inline-flex;
+    align-items: center;
+    justify-self: start;
+    gap: 12px;
+    min-height: 46px;
+    padding: 9px 16px;
+    border-radius: 11px;
+    background: var(--entry-teal);
+    color: white;
+    font-weight: 700;
+    text-decoration: none;
+}
+.patient-entry-button:hover { background: #074740; }
+.patient-entry a:focus-visible { outline: 3px solid #0a7d71; outline-offset: 3px; }
+.patient-app-loading { display: flex; align-items: center; gap: 12px; line-height: 1.7; }
+.patient-app-spinner {
+    flex: none;
+    width: 18px;
+    aspect-ratio: 1;
+    border: 2px solid var(--line);
+    border-top-color: var(--navy);
+    border-radius: 50%;
+    animation: patient-app-spin 850ms linear infinite;
+}
+@keyframes patient-app-spin { to { transform: rotate(360deg); } }
+@media (max-width: 660px) {
+    .patient-entry { gap: 22px; }
+    .patient-entry-card { grid-template-columns: 1fr; border-radius: 22px; }
+    .patient-entry-art::before { width: 120px; }
+    .patient-entry-art::after { width: 156px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .patient-app-spinner { animation: none; }
+}

@@ -44,6 +44,16 @@ class ClinicOperations
         return $data;
     }
 
+    public static function withInvoiceBalances(Builder $query, ?int $patient = null): Builder
+    {
+        $paid = DB::table('clinic_payments')->where('status', 'posted')->select('invoice_id')->selectRaw('SUM(amount_cents) as paid_cents')->groupBy('invoice_id');
+        if ($patient !== null) {
+            $paid->whereIn('invoice_id', DB::table('clinic_invoices')->where('patient_id', $patient)->select('id'));
+        }
+
+        return $query->leftJoinSub($paid, 'p', 'p.invoice_id', '=', 'clinic_invoices.id')->select('clinic_invoices.*')->selectRaw('COALESCE(p.paid_cents, 0) as paid_cents, (amount_cents - discount_cents - COALESCE(p.paid_cents, 0)) as balance_cents');
+    }
+
     public function rows(string $module, Request $request): array
     {
         $definition = $this->catalog->definition($module);
@@ -62,8 +72,7 @@ class ClinicOperations
             $query->select(array_merge(['id', 'status', 'telegram_user_id', 'created_at', 'updated_at'], array_column(array_filter($definition['fields'], fn ($f) => $f['type'] !== 'photo'), 'key')))->selectRaw('photo_data IS NOT NULL as has_photo');
         }
         if ($module === 'outstanding-balances') {
-            $paid = DB::table('clinic_payments')->where('status', 'posted')->select('invoice_id')->selectRaw('SUM(amount_cents) as paid_cents')->groupBy('invoice_id');
-            $query->leftJoinSub($paid, 'p', 'p.invoice_id', '=', 'clinic_invoices.id')->select('clinic_invoices.*')->selectRaw('COALESCE(p.paid_cents, 0) as paid_cents, (amount_cents - discount_cents - COALESCE(p.paid_cents, 0)) as balance_cents');
+            self::withInvoiceBalances($query);
         }
         if ($module === 'access-codes') {
             $query->select('id', 'patient_id', 'expires_at', 'used_at', 'revoked_at', 'created_at');

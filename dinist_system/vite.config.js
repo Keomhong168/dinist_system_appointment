@@ -3,6 +3,8 @@ import laravel from 'laravel-vite-plugin';
 import { bunny } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 
+const dockerDev = process.env.DINIST_VITE_DOCKER === 'true';
+
 export default defineConfig({
     plugins: [
         laravel({
@@ -18,7 +20,15 @@ export default defineConfig({
         tailwindcss(),
     ],
     server: {
+        ...(dockerDev ? {
+            host: '0.0.0.0',
+            port: 5173,
+            strictPort: true,
+            origin: 'http://localhost:5173',
+            cors: { origin: /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/ },
+        } : {}),
         watch: {
+            ...(dockerDev ? { usePolling: true } : {}),
             ignored: ['**/storage/framework/views/**'],
         },
     },

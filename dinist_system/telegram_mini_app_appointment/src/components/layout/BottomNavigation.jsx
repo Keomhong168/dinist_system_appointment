@@ -6,7 +6,7 @@ export default function BottomNavigation({ items, activeItem, onNavigate }) {
   const activeIndex = Math.max(0, items.findIndex((item) => item.label === activeItem))
 
   return (
-    <nav className="bottom-nav" aria-label="Patient navigation">
+    <nav className="bottom-nav" aria-label={t("patientNavigation")}>
       <div className="bottom-nav-track" style={{ '--nav-count': items.length, '--active-index': activeIndex }}>
         <span className="bottom-nav-indicator" aria-hidden="true" />
         {items.map((item) => (

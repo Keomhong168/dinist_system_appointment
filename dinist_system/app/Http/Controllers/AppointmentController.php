@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\AppointmentWorkflow;
 use App\ClinicSettings;
+use App\Http\Requests\AppointmentChangeRequest;
 use App\Http\Requests\AppointmentRequest;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,26 +47,9 @@ class AppointmentController extends Controller
     }
 
     // Requests preserve a confirmed slot until staff approve a change.
-    public function requestChange(Request $request, int $appointment): JsonResponse
+    public function requestChange(AppointmentChangeRequest $request, int $appointment, AppointmentWorkflow $workflow): JsonResponse
     {
-        $data = $request->validate([
-            'type' => ['required', Rule::in(['cancellation', 'reschedule'])],
-            'requested_date' => ['required_if:type,reschedule', 'nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
-            'requested_start_time' => ['required_if:type,reschedule', 'nullable', 'date_format:H:i'],
-            'requested_end_time' => ['required_if:type,reschedule', 'nullable', 'date_format:H:i', 'after:requested_start_time'],
-        ]);
-        DB::transaction(function () use ($data, $appointment): void {
-            DB::table('clinic_settings')->where('section', 'booking-rules')->lockForUpdate()->first();
-            $row = DB::table('clinic_appointments')->where('id', $appointment)->lockForUpdate()->first();
-            abort_unless($row, 404);
-            abort_unless($row->status === 'confirmed' && ! $row->request_type, 409, 'Only confirmed appointments without an open request can be changed.');
-            $settings = app(ClinicSettings::class);
-            $limit = (int) ($settings->get('booking-rules')['cancellation_notice_hours'] ?? 0);
-            if (CarbonImmutable::parse($row->appointment_date.' '.$row->start_time, $settings->timezone())->lessThanOrEqualTo($settings->now()->addHours($limit))) {
-                throw ValidationException::withMessages(['type' => 'The clinic change-request notice period has passed.']);
-            }
-            DB::table('clinic_appointments')->where('id', $appointment)->update(['request_type' => $data['type'], 'requested_date' => $data['type'] === 'reschedule' ? $data['requested_date'] : null, 'requested_start_time' => $data['type'] === 'reschedule' ? $data['requested_start_time'] : null, 'requested_end_time' => $data['type'] === 'reschedule' ? $data['requested_end_time'] : null, 'updated_at' => now()]);
-        });
+        $workflow->requestChange($appointment, $request->validated());
 
         return response()->json(['data' => DB::table('clinic_appointments')->find($appointment)]);
     }
@@ -163,6 +146,6 @@ class AppointmentController extends Controller
             $query->where(fn ($q) => $q->where('event', 'like', '%'.$search.'%')->orWhere('recipient', 'like', '%'.$search.'%')->orWhere('status', 'like', '%'.$search.'%')->orWhere('error', 'like', '%'.$search.'%'));
         }
 
-        return $request->has('per_page') ? response()->json($query->paginate(min(100,max(1,(int) $request->query('per_page'))))) : response()->json(['data' => $query->limit(500)->get()]);
+        return $request->has('per_page') ? response()->json($query->paginate(min(100, max(1, (int) $request->query('per_page'))))) : response()->json(['data' => $query->limit(500)->get()]);
     }
 }

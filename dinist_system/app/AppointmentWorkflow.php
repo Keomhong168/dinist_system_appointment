@@ -29,7 +29,7 @@ class AppointmentWorkflow
         }
         $hours = DB::table('clinic_working_hours')->where('doctor_id', $data['doctor_id']);
         if (($rules['require_working_hours'] ?? false) || (clone $hours)->exists()) {
-            $available = (clone $hours)->where('weekday', $start->dayOfWeek)->where('status', 'active')->where('start_time', '<=', $data['start_time'])->where('end_time', '>=', $data['end_time'])->exists();
+            $available = (clone $hours)->where('weekday', $start->dayOfWeek)->where('status', 'active')->whereRaw('SUBSTR(start_time, 1, 5) <= ? AND SUBSTR(end_time, 1, 5) >= ?', [$start->format('H:i'), $end->format('H:i')])->exists();
             if (! $available) {
                 throw ValidationException::withMessages(['start_time' => 'This time is outside the doctor working hours.']);
             }
@@ -46,7 +46,7 @@ class AppointmentWorkflow
         $busy = DB::table('clinic_appointments')->where('doctor_id', $data['doctor_id'])
             ->where('appointment_date', $data['appointment_date'])->where('status', 'confirmed')
             ->when($except, fn ($query) => $query->where('id', '!=', $except))
-            ->where('start_time', '<', $data['end_time'])->where('end_time', '>', $data['start_time'])->exists();
+            ->whereRaw('SUBSTR(start_time, 1, 5) < ? AND SUBSTR(end_time, 1, 5) > ?', [$end->format('H:i'), $start->format('H:i')])->exists();
         if ($busy) {
             throw ValidationException::withMessages(['start_time' => 'This doctor is already booked for this time.']);
         }
@@ -88,6 +88,25 @@ class AppointmentWorkflow
 
             return $id;
         }, 3);
+    }
+
+    public function requestChange(int $appointment, array $data, ?int $patient = null): void
+    {
+        DB::transaction(function () use ($data, $appointment, $patient): void {
+            DB::table('clinic_settings')->where('section', 'booking-rules')->lockForUpdate()->first();
+            $row = DB::table('clinic_appointments')->where('id', $appointment)->lockForUpdate()->first();
+            abort_unless($row && ($patient === null || (int) $row->patient_id === $patient), 404);
+            abort_unless($row->status === 'confirmed' && ! $row->request_type, 409, 'Only confirmed appointments without an open request can be changed.');
+            $settings = app(ClinicSettings::class);
+            $limit = (int) ($settings->get('booking-rules')['cancellation_notice_hours'] ?? 0);
+            if (CarbonImmutable::parse($row->appointment_date.' '.$row->start_time, $settings->timezone())->lessThanOrEqualTo($settings->now()->addHours($limit))) {
+                throw ValidationException::withMessages(['type' => 'The clinic change-request notice period has passed.']);
+            }
+            DB::table('clinic_appointments')->where('id', $appointment)->update(['request_type' => $data['type'], 'requested_date' => $data['type'] === 'reschedule' ? $data['requested_date'] : null, 'requested_start_time' => $data['type'] === 'reschedule' ? $data['requested_start_time'] : null, 'requested_end_time' => $data['type'] === 'reschedule' ? $data['requested_end_time'] : null, 'updated_at' => now()]);
+            if ($patient !== null) {
+                DB::table('clinic_audit_logs')->insert(['action' => 'REQUEST', 'module' => 'telegram-patient', 'record_id' => $appointment, 'created_at' => now()]);
+            }
+        });
     }
 
     private function settingsAdminChats(): string
