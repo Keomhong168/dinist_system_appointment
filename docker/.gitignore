@@ -1,0 +1,2 @@
+# Keep optional local Docker credentials out of version control.
+.env

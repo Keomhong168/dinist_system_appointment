@@ -1,0 +1,355 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\ClinicSettings;
+use App\Models\User;
+use App\TelegramDelivery;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\TestCase;
+
+class ClinicBusinessTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    // Build only the records required by each business scenario.
+    private function actor(string $role = 'super_admin'): User
+    {
+        $actor = User::factory()->create(['role' => $role]);
+        $this->actingAs($actor);
+
+        return $actor;
+    }
+
+    private function createRecord(string $module, array $data): array
+    {
+        return $this->postJson('/admin/clinic/modules/'.$module, $data)->assertCreated()->json('data');
+    }
+
+    private function patient(): array
+    {
+        return $this->createRecord('patients', ['first_name' => 'Sok', 'last_name' => 'Dara', 'gender' => 'Male', 'phone' => '012345678', 'registered_on' => now()->toDateString(), 'status' => 'active']);
+    }
+
+    private function service(string $rate = '0'): array
+    {
+        $category = $this->createRecord('service-categories', ['name' => 'General', 'status' => 'active']);
+
+        return $this->createRecord('services', ['name' => 'Dental cleaning', 'category_id' => $category['id'], 'price_cents' => '100.00', 'duration_minutes' => 30, 'commission_bps' => $rate, 'status' => 'active']);
+    }
+
+    private function invoice(string $rate = '10.00'): array
+    {
+        $patient = $this->patient();
+        $service = $this->service($rate);
+        $doctor = User::factory()->create(['role' => 'dentist']);
+
+        return $this->createRecord('outstanding-balances', ['patient_id' => $patient['id'], 'service_id' => $service['id'], 'doctor_id' => $doctor->id, 'description' => 'Dental cleaning', 'amount_cents' => '100.00', 'discount_cents' => '10.00', 'issued_on' => now()->toDateString(), 'due_on' => now()->toDateString()]);
+    }
+
+    public function test_guests_cannot_access_business_data(): void
+    {
+        $this->getJson('/admin/clinic/bootstrap')->assertUnauthorized();
+        $this->postJson('/admin/clinic/modules/payments', [])->assertUnauthorized();
+    }
+
+    #[TestWith(['patients'])]
+    #[TestWith(['patient-medical-history'])]
+    #[TestWith(['patient-history'])]
+    #[TestWith(['service-categories'])]
+    #[TestWith(['services'])]
+    #[TestWith(['working-hours'])]
+    #[TestWith(['outstanding-balances'])]
+    #[TestWith(['payments'])]
+    #[TestWith(['material-stock'])]
+    #[TestWith(['material-usage'])]
+    #[TestWith(['expenses'])]
+    #[TestWith(['access-codes'])]
+    #[TestWith(['notification-templates'])]
+    #[TestWith(['notification-rules'])]
+    #[TestWith(['roles'])]
+    #[TestWith(['audit-logs'])]
+    #[TestWith(['doctor-commission'])]
+    #[TestWith(['commission-reports'])]
+    #[TestWith(['cost-summary'])]
+    #[TestWith(['clinic-settings'])]
+    #[TestWith(['booking-rules'])]
+    #[TestWith(['telegram-bot'])]
+    public function test_every_clinic_module_has_a_live_read_endpoint(string $module): void
+    {
+        $this->actor();
+        $this->getJson('/admin/clinic/modules/'.$module)->assertOk()->assertJsonStructure(['data']);
+    }
+
+    public function test_patient_changes_persist_and_medical_records_reference_real_patients(): void
+    {
+        $this->actor();
+        $patient = $this->patient();
+        $this->putJson('/admin/clinic/modules/patients/'.$patient['id'], ['first_name' => 'Sok', 'last_name' => 'Dara', 'gender' => 'Male', 'phone' => '099222333', 'registered_on' => now()->toDateString(), 'status' => 'active'])->assertOk();
+        $record = $this->createRecord('patient-medical-history', ['patient_id' => $patient['id'], 'blood_group' => 'A+', 'allergies' => 'Penicillin', 'recorded_on' => now()->toDateString(), 'status' => 'active']);
+        $this->getJson('/admin/clinic/modules/patients')->assertOk()->assertJsonPath('data.0.phone', '099222333');
+        $this->assertDatabaseHas('clinic_medical_history', ['id' => $record['id'], 'allergies' => 'Penicillin']);
+        $this->postJson('/admin/clinic/modules/patient-medical-history', ['patient_id' => 99999, 'blood_group' => 'A+', 'recorded_on' => now()->toDateString(), 'status' => 'active'])->assertUnprocessable()->assertJsonValidationErrors('patient_id');
+        $this->assertDatabaseHas('clinic_audit_logs', ['module' => 'patients', 'action' => 'PUT']);
+    }
+
+    public function test_payment_balance_commission_and_reversal_use_posted_entries_only(): void
+    {
+        $this->actor();
+        $invoice = $this->invoice();
+        $payment = $this->createRecord('payments', ['invoice_id' => $invoice['id'], 'amount_cents' => '40.00', 'method' => 'cash', 'paid_on' => now()->toDateString(), 'reference' => 'PAY-1']);
+        $this->assertDatabaseHas('clinic_payments', ['id' => $payment['id'], 'amount_cents' => 4000]);
+        $this->getJson('/admin/clinic/modules/outstanding-balances')->assertOk()->assertJsonPath('data.0.balance_cents', '50.00')->assertJsonPath('data.0.payment_status', 'partial');
+        $this->getJson('/admin/clinic/modules/doctor-commission')->assertOk()->assertJsonPath('data.0.commission_cents', '4.00');
+        $this->postJson('/admin/clinic/modules/payments', ['invoice_id' => $invoice['id'], 'amount_cents' => '50.01', 'method' => 'cash', 'paid_on' => now()->toDateString()])->assertUnprocessable()->assertJsonValidationErrors('amount_cents');
+        $this->postJson('/admin/clinic/modules/payments/'.$payment['id'].'/actions', ['action' => 'reverse', 'reason' => 'Incorrect payment'])->assertOk();
+        $this->getJson('/admin/clinic/modules/outstanding-balances')->assertOk()->assertJsonPath('data.0.balance_cents', '90.00');
+        $this->getJson('/admin/clinic/modules/commission-reports')->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson('/admin/clinic/modules/payments/'.$payment['id'].'/actions', ['action' => 'reverse', 'reason' => 'Again'])->assertConflict();
+    }
+
+    public function test_payment_entries_cannot_be_edited_and_paid_invoices_cannot_be_voided(): void
+    {
+        $this->actor();
+        $invoice = $this->invoice();
+        $payment = $this->createRecord('payments', ['invoice_id' => $invoice['id'], 'amount_cents' => '90', 'method' => 'bank_transfer', 'paid_on' => now()->toDateString()]);
+        $this->putJson('/admin/clinic/modules/payments/'.$payment['id'], [])->assertStatus(405);
+        $this->postJson('/admin/clinic/modules/outstanding-balances/'.$invoice['id'].'/actions', ['action' => 'void'])->assertUnprocessable();
+        $this->getJson('/admin/clinic/modules/outstanding-balances')->assertOk()->assertJsonPath('data.0.payment_status', 'paid');
+    }
+
+    public function test_invalid_money_precision_and_negative_amounts_are_rejected(): void
+    {
+        $this->actor();
+        foreach (['-1', '1.001', 'NaN', '1e2'] as $value) {
+            $this->postJson('/admin/clinic/modules/expenses', ['description' => 'Rent', 'category' => 'Operating', 'amount_cents' => $value, 'spent_on' => now()->toDateString()])->assertUnprocessable()->assertJsonValidationErrors('amount_cents');
+        }
+        $this->assertDatabaseCount('clinic_expenses', 0);
+    }
+
+    public function test_stock_movements_prevent_negative_inventory_and_reverse_once(): void
+    {
+        $this->actor();
+        $material = $this->createRecord('material-stock', ['name' => 'Gloves', 'category' => 'Supplies', 'unit' => 'box', 'minimum_stock' => '2', 'unit_cost_cents' => '3.50', 'status' => 'active']);
+        $receipt = $this->createRecord('material-usage', ['material_id' => $material['id'], 'type' => 'receipt', 'quantity' => '10', 'occurred_on' => now()->toDateString()]);
+        $usage = $this->createRecord('material-usage', ['material_id' => $material['id'], 'type' => 'usage', 'quantity' => '2.500', 'occurred_on' => now()->toDateString()]);
+        $this->assertDatabaseHas('clinic_materials', ['id' => $material['id'], 'quantity' => 7.5]);
+        $this->postJson('/admin/clinic/modules/material-usage', ['material_id' => $material['id'], 'type' => 'usage', 'quantity' => '8', 'occurred_on' => now()->toDateString()])->assertUnprocessable()->assertJsonValidationErrors('quantity');
+        $this->getJson('/admin/clinic/modules/cost-summary')->assertOk()->assertJsonPath('data.0.material_cost_cents', '8.75');
+        $this->postJson('/admin/clinic/modules/material-usage/'.$receipt['id'].'/actions', ['action' => 'reverse', 'reason' => 'Wrong receipt'])->assertUnprocessable();
+        $this->postJson('/admin/clinic/modules/material-usage/'.$usage['id'].'/actions', ['action' => 'reverse', 'reason' => 'Unused supplies'])->assertOk();
+        $this->postJson('/admin/clinic/modules/material-usage/'.$usage['id'].'/actions', ['action' => 'reverse', 'reason' => 'Again'])->assertConflict();
+        $this->getJson('/admin/clinic/modules/material-stock')->assertOk()->assertJsonPath('data.0.quantity', '10.000');
+    }
+
+    public function test_expense_reversal_updates_cost_summary_and_dashboard_is_live(): void
+    {
+        $this->actor();
+        $this->patient();
+        $expense = $this->createRecord('expenses', ['description' => 'Clinic rent', 'category' => 'Operating', 'amount_cents' => '250.25', 'spent_on' => now()->toDateString()]);
+        $this->getJson('/admin/clinic/modules/cost-summary')->assertOk()->assertJsonPath('data.0.total_cents', '250.25');
+        $this->postJson('/admin/clinic/modules/expenses/'.$expense['id'].'/actions', ['action' => 'reverse', 'reason' => 'Duplicate'])->assertOk();
+        $this->getJson('/admin/clinic/modules/cost-summary')->assertOk()->assertJsonPath('data.0.total_cents', '0.00');
+        $this->getJson('/admin/clinic/summary')->assertOk()->assertJsonPath('data.patients', 1)->assertJsonPath('data.payments', '0.00');
+    }
+
+    public function test_bot_secret_is_encrypted_and_never_returned_by_settings(): void
+    {
+        $this->actor();
+        $this->putJson('/admin/clinic/modules/telegram-bot/1', ['bot_username' => 'ClinicBot', 'bot_token' => '12345:secret_token', 'mini_app_url' => 'http://localhost:8000', 'enabled' => 1, 'admin_chat_ids' => '123,456'])->assertOk()->assertJsonMissingPath('data.bot_token');
+        $this->assertStringNotContainsString('secret_token', DB::table('clinic_settings')->where('section', 'telegram-bot')->value('value'));
+        $this->getJson('/admin/clinic/modules/telegram-bot')->assertOk()->assertJsonMissingPath('data.0.bot_token')->assertJsonPath('data.0.token_configured', true);
+        $this->assertSame('12345:secret_token', app(ClinicSettings::class)->token());
+        $this->putJson('/admin/clinic/modules/telegram-bot/1', ['bot_username' => 'ClinicBot', 'bot_token' => '', 'enabled' => 0])->assertOk();
+        $this->assertSame('12345:secret_token', app(ClinicSettings::class)->token());
+    }
+
+    public function test_saved_templates_and_disabled_rules_control_real_events(): void
+    {
+        $this->actor();
+        $patient = $this->patient();
+        $service = $this->service();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        $template = DB::table('clinic_notification_templates')->where('event', 'booking_received')->value('id');
+        $this->putJson('/admin/clinic/modules/notification-templates/'.$template, ['event' => 'booking_received', 'message' => 'Hello {patient}, {service} on {date}.', 'status' => 'active'])->assertOk();
+        $rule = DB::table('clinic_notification_rules')->where('event', 'approved')->value('id');
+        $this->putJson('/admin/clinic/modules/notification-rules/'.$rule, ['event' => 'approved', 'reminder_hours' => 24, 'status' => 'inactive'])->assertOk();
+        $id = $this->postJson('/admin/appointments', ['patient_id' => $patient['id'], 'patient_name' => 'Ignore client name', 'service_id' => $service['id'], 'service' => 'Ignore client service', 'doctor_id' => $doctor->id, 'appointment_date' => now()->addDay()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30'])->assertCreated()->json('data.id');
+        $this->assertStringContainsString('Hello Sok Dara, Dental cleaning', DB::table('clinic_notification_logs')->where('appointment_id', $id)->where('event', 'booking_received')->value('message'));
+        $this->postJson('/admin/appointments/'.$id.'/decision', ['decision' => 'approve'])->assertOk();
+        $this->assertDatabaseHas('clinic_notification_logs', ['appointment_id' => $id, 'event' => 'approved', 'status' => 'skipped']);
+    }
+
+    public function test_working_hours_and_booking_rules_reject_unavailable_slots(): void
+    {
+        $this->actor();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        $date = now()->addDay();
+        $this->createRecord('working-hours', ['doctor_id' => $doctor->id, 'weekday' => $date->dayOfWeek, 'start_time' => '09:00', 'end_time' => '12:00', 'status' => 'active']);
+        $payload = ['doctor_id' => $doctor->id, 'patient_name' => 'Patient', 'service' => 'Cleaning', 'appointment_date' => $date->toDateString(), 'start_time' => '13:00', 'end_time' => '13:30'];
+        $this->postJson('/admin/appointments', $payload)->assertUnprocessable()->assertJsonValidationErrors('start_time');
+        $this->postJson('/admin/appointments', array_replace($payload, ['start_time' => '09:00', 'end_time' => '09:30']))->assertCreated();
+        $this->putJson('/admin/clinic/modules/booking-rules/1', ['advance_days' => 1, 'minimum_notice_hours' => 0, 'cancellation_notice_hours' => 0, 'require_working_hours' => 0])->assertOk();
+        $this->postJson('/admin/appointments', array_replace($payload, ['appointment_date' => now()->addDays(3)->toDateString()]))->assertUnprocessable()->assertJsonValidationErrors('appointment_date');
+    }
+
+    public function test_permissions_can_only_be_changed_by_super_admin_and_are_enforced(): void
+    {
+        $admin = $this->actor();
+        $permission = DB::table('clinic_role_permissions')->where('role', 'receptionist')->where('module', 'finance')->value('id');
+        $this->putJson('/admin/clinic/modules/roles/'.$permission, ['role' => 'receptionist', 'module' => 'finance', 'can_read' => 0, 'can_write' => 0])->assertOk();
+        $this->actor('receptionist');
+        $this->getJson('/admin/clinic/modules/payments')->assertForbidden();
+        $this->putJson('/admin/clinic/modules/roles/'.$permission, ['role' => 'receptionist', 'module' => 'finance', 'can_read' => 1, 'can_write' => 1])->assertForbidden();
+        $this->actingAs($admin)->getJson('/admin/clinic/modules/payments')->assertOk();
+    }
+
+    private function telegramHeader(string $user = '12345', int $age = 0): array
+    {
+        $data = ['auth_date' => (string) (now()->timestamp - $age), 'user' => json_encode(['id' => (int) $user, 'first_name' => 'Patient'])];
+        ksort($data);
+        $check = implode("\n", array_map(fn ($k, $v) => $k.'='.$v, array_keys($data), $data));
+        $data['hash'] = hash_hmac('sha256', $check, hash_hmac('sha256', '123:test_token', 'WebAppData', true));
+
+        return ['X-Telegram-Init-Data' => http_build_query($data)];
+    }
+
+    public function test_access_codes_are_hashed_single_use_and_bind_only_verified_telegram_users(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        $this->actor();
+        $patient = $this->patient();
+        $code = $this->createRecord('access-codes', ['patient_id' => $patient['id'], 'expires_hours' => 24]);
+        $this->assertMatchesRegularExpression('/^\d{6}$/', $code['activation_code']);
+        $this->getJson('/admin/clinic/modules/access-codes')->assertOk()->assertJsonMissingPath('data.0.code_hash')->assertJsonMissingPath('data.0.activation_code');
+        $this->postJson('/clinic/telegram/activate', ['code' => $code['activation_code']], ['X-Telegram-Init-Data' => 'invalid'])->assertUnauthorized();
+        $this->postJson('/clinic/telegram/activate', ['code' => $code['activation_code']], $this->telegramHeader('12345', 4000))->assertUnauthorized();
+        $this->postJson('/clinic/telegram/activate', ['code' => $code['activation_code']], $this->telegramHeader())->assertOk();
+        $this->assertDatabaseHas('clinic_patients', ['id' => $patient['id'], 'telegram_user_id' => '12345']);
+        $this->postJson('/clinic/telegram/activate', ['code' => $code['activation_code']], $this->telegramHeader())->assertUnprocessable();
+    }
+
+    public function test_generating_new_access_code_revokes_previous_unused_code(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        $this->actor();
+        $patient = $this->patient();
+        $old = $this->createRecord('access-codes', ['patient_id' => $patient['id'], 'expires_hours' => 1]);
+        $new = $this->createRecord('access-codes', ['patient_id' => $patient['id'], 'expires_hours' => 1]);
+        $this->assertNotNull(DB::table('clinic_access_codes')->find($old['id'])->revoked_at);
+        $this->postJson('/clinic/telegram/activate', ['code' => $old['activation_code']], $this->telegramHeader())->assertUnprocessable();
+        $this->postJson('/clinic/telegram/activate', ['code' => $new['activation_code']], $this->telegramHeader())->assertOk();
+    }
+
+    public function test_telegram_patient_cannot_read_or_change_another_patient_booking(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        $this->actor();
+        $patient = $this->patient();
+        $service = $this->service();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        DB::table('clinic_patients')->where('id', $patient['id'])->update(['telegram_user_id' => '12345']);
+        $payload = ['doctor_id' => $doctor->id, 'service_id' => $service['id'], 'appointment_date' => now()->addDay()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30'];
+        $id = $this->postJson('/clinic/telegram/appointments', $payload, $this->telegramHeader())->assertCreated()->assertJsonPath('data.source', 'telegram')->json('data.id');
+        $other = $this->patient();
+        DB::table('clinic_patients')->where('id', $other['id'])->update(['telegram_user_id' => '67890']);
+        $this->getJson('/clinic/telegram/appointments', $this->telegramHeader('67890'))->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson('/clinic/telegram/appointments/'.$id.'/requests', ['type' => 'cancellation'], $this->telegramHeader('67890'))->assertNotFound();
+    }
+
+    public function test_completion_creates_one_treatment_and_invoice_with_service_rate_snapshot(): void
+    {
+        $this->actor();
+        $patient = $this->patient();
+        $service = $this->service('12.50');
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        $id = DB::table('clinic_appointments')->insertGetId(['patient_id' => $patient['id'], 'service_id' => $service['id'], 'doctor_id' => $doctor->id, 'patient_name' => 'Sok Dara', 'service' => 'Dental cleaning', 'appointment_date' => now()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30', 'status' => 'confirmed', 'created_at' => now(), 'updated_at' => now()]);
+        $this->postJson('/admin/appointments/'.$id.'/complete', ['notes' => 'Treatment completed'])->assertOk()->assertJsonPath('data.status', 'completed');
+        $this->postJson('/admin/appointments/'.$id.'/complete', [])->assertConflict();
+        $this->assertDatabaseCount('clinic_treatments', 1);
+        $this->assertDatabaseCount('clinic_invoices', 1);
+        $this->assertDatabaseHas('clinic_invoices', ['appointment_id' => $id, 'amount_cents' => 10000, 'commission_bps' => 1250]);
+    }
+
+    public function test_patient_mini_app_is_served_inside_this_project(): void
+    {
+        $this->get('/clinic/mini-app')->assertOk()->assertSee('clinic-patient-app', false)->assertSee('telegram.org/js/telegram-web-app.js');
+    }
+
+    public function test_failed_delivery_history_survives_a_successful_manual_retry(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        $this->actor();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        $id = $this->postJson('/admin/appointments', ['patient_name' => 'Patient', 'service' => 'Cleaning', 'telegram_chat_id' => '12345', 'doctor_id' => $doctor->id, 'appointment_date' => now()->addDay()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30'])->assertCreated()->json('data.id');
+        $log = DB::table('clinic_notification_logs')->where('appointment_id', $id)->value('id');
+        Http::fakeSequence()->push(['ok' => false, 'error_code' => 403], 403)->push(['ok' => true, 'result' => ['message_id' => 999]], 200);
+        app(TelegramDelivery::class)->send($log);
+        $this->postJson('/admin/notification-logs/'.$log.'/retry', ['confirm_unconfirmed' => true])->assertOk();
+        app(TelegramDelivery::class)->send($log);
+        $this->getJson('/admin/notification-logs/'.$log.'/attempts')->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.status', 'sent')->assertJsonPath('data.1.status', 'failed');
+        $this->assertDatabaseHas('clinic_notification_logs', ['id' => $log, 'status' => 'sent']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_unlinking_telegram_prevents_delivery_to_an_old_recipient(): void
+    {
+        $this->actor();
+        $patient = $this->patient();
+        $service = $this->service();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        DB::table('clinic_patients')->where('id', $patient['id'])->update(['telegram_user_id' => '12345']);
+        $id = $this->postJson('/admin/appointments', ['patient_id' => $patient['id'], 'patient_name' => 'Patient', 'service_id' => $service['id'], 'service' => 'Cleaning', 'doctor_id' => $doctor->id, 'appointment_date' => now()->addDay()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30'])->assertCreated()->json('data.id');
+        $log = DB::table('clinic_notification_logs')->where('appointment_id', $id)->value('id');
+        $this->postJson('/admin/clinic/modules/patients/'.$patient['id'].'/actions', ['action' => 'unlink'])->assertOk();
+        Http::fake();
+        app(TelegramDelivery::class)->send($log);
+        $this->assertDatabaseHas('clinic_notification_logs', ['id' => $log, 'status' => 'skipped', 'sent_at' => null]);
+        Http::assertNothingSent();
+    }
+
+    public function test_configuring_the_bot_menu_requires_https_and_api_confirmation(): void
+    {
+        config(['services.telegram.bot_token' => '123:test_token']);
+        $this->actor();
+        $this->postJson('/admin/clinic/configure-bot')->assertUnprocessable();
+        $this->putJson('/admin/clinic/modules/telegram-bot/1', ['bot_username' => 'TestBot', 'mini_app_url' => 'https://clinic.example.test/clinic/mini-app', 'enabled' => 1])->assertOk();
+        Http::fake(['*' => Http::response(['ok' => true, 'result' => true])]);
+        $this->postJson('/admin/clinic/configure-bot')->assertOk();
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/setChatMenuButton') && $request['menu_button']['web_app']['url'] === 'https://clinic.example.test/clinic/mini-app');
+    }
+
+    public function test_patient_photo_is_validated_and_only_served_to_authenticated_staff(): void
+    {
+        $actor = $this->actor();
+        $patient = $this->patient();
+        $payload = ['first_name' => 'Sok', 'last_name' => 'Dara', 'gender' => 'Male', 'phone' => '012345678', 'registered_on' => now()->toDateString(), 'status' => 'active', 'photo_data' => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0ioAAAAASUVORK5CYII='];
+        $this->putJson('/admin/clinic/modules/patients/'.$patient['id'], $payload)->assertOk()->assertJsonMissingPath('data.photo_data');
+        $this->get('/admin/clinic/patient-photo/'.$patient['id'])->assertOk()->assertHeader('Content-Type', 'image/png')->assertHeader('X-Content-Type-Options', 'nosniff');
+        $payload['photo_data'] = 'data:image/png;base64,PHNjcmlwdD4=';
+        $this->putJson('/admin/clinic/modules/patients/'.$patient['id'], $payload)->assertUnprocessable()->assertJsonValidationErrors('photo_data');
+        $this->post('/logout');
+        $this->getJson('/admin/clinic/patient-photo/'.$patient['id'])->assertUnauthorized();
+    }
+
+    public function test_reminders_start_after_rule_is_enabled_without_stale_skipped_keys(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(10));
+        $this->actor();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        config(['services.telegram.bot_token' => '123:test_token']);
+        Http::fake(['*' => Http::response(['ok' => true, 'result' => ['message_id' => 123]])]);
+        $id = $this->postJson('/admin/appointments', ['patient_name' => 'Patient', 'service' => 'Cleaning', 'telegram_chat_id' => '12345', 'doctor_id' => $doctor->id, 'appointment_date' => now()->addDay()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30'])->assertCreated()->json('data.id');
+        $this->postJson('/admin/appointments/'.$id.'/decision', ['decision' => 'approve'])->assertOk();
+        DB::table('clinic_notification_rules')->where('event', 'reminder')->update(['status' => 'inactive']);
+        $this->artisan('clinic:notifications')->assertSuccessful();
+        $this->assertSame(0, DB::table('clinic_notification_logs')->where('event', 'reminder')->count());
+        DB::table('clinic_notification_rules')->where('event', 'reminder')->update(['status' => 'active']);
+        $this->artisan('clinic:notifications')->assertSuccessful();
+        $this->assertDatabaseHas('clinic_notification_logs', ['appointment_id' => $id, 'event' => 'reminder', 'status' => 'sent']);
+        Http::assertSentCount(3);
+    }
+}

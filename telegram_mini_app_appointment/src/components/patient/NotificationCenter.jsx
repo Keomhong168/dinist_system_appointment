@@ -1,0 +1,15 @@
+import { useState } from 'react'
+import Icon from '../common/Icon'
+
+export default function NotificationCenter({ appointment, onClose, onResolve }) {
+  const [showCancel,setShowCancel]=useState(false)
+  const [reason,setReason]=useState('')
+  const [error,setError]=useState('')
+
+  const cancelAppointment=()=>{
+    if(!reason.trim()){setError('Please tell the clinic why you need to cancel.');return}
+    onResolve('Cancelled',reason.trim())
+  }
+
+  return <div className="notification-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)onClose()}}><section className="notification-panel" role="dialog" aria-modal="true" aria-labelledby="notification-title"><header className="notification-header"><div><span>{appointment.status==='Pending'?'New appointment':'Appointment update'}</span><h2 id="notification-title">{appointment.status==='Pending'?'Action required':'Notification'}</h2></div><button type="button" onClick={onClose} aria-label="Close notifications">×</button></header><div className="assigned-by"><span className="staff-avatar"><Icon name="user" size={20}/></span><p><strong>{appointment.assignedBy}</strong><small>{appointment.assignedRole} assigned this appointment</small></p></div><section className="notification-appointment"><div className="notification-date"><b>{appointment.day}</b><small>{appointment.month}</small></div><div><span className={`appointment-status ${appointment.status.toLowerCase()}`}>{appointment.status==='Pending'?'Pending confirmation':appointment.status}</span><h3>{appointment.title}</h3><p>{appointment.doctor} • {appointment.room}</p></div></section><div className="notification-meta"><span><Icon name="calendar" size={18}/>{appointment.fullDate}</span><span><Icon name="clock" size={18}/>{appointment.time} • {appointment.duration}</span></div>{appointment.status!=='Pending'?<><p className="notification-note">This appointment has been {appointment.status.toLowerCase()}.</p><button className="notification-done" type="button" onClick={onClose}>Done</button></>:showCancel?<div className="cancel-reason"><label htmlFor="cancel-reason">Why are you cancelling?</label><textarea id="cancel-reason" rows="3" maxLength="300" placeholder="Enter the reason for the clinic…" value={reason} onChange={(event)=>{setReason(event.target.value);setError('')}} autoFocus/>{error&&<p role="alert">{error}</p>}<div className="notification-actions"><button className="keep-button" type="button" onClick={()=>{setShowCancel(false);setError('')}}>Go Back</button><button className="cancel-confirm-button" type="button" onClick={cancelAppointment}>Submit Cancellation</button></div></div>:<><p className="notification-note">Please confirm whether you can attend this appointment.</p><div className="notification-actions"><button className="decline-button" type="button" onClick={()=>setShowCancel(true)}>Cancel Appointment</button><button className="confirm-button" type="button" onClick={()=>onResolve('Confirmed','')}>Confirm</button></div></>}</section></div>
+}

@@ -1,0 +1,5 @@
+# Send only infrastructure files to the image builder.
+*
+!Dockerfile
+!apache.conf
+!entrypoint.sh
