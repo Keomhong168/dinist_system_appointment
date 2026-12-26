@@ -5,7 +5,7 @@ You are a senior Laravel and React engineer. Make one complete patient-to-clinic
 
 ## Repository (read before changing anything)
 - `dinist_system/`: Laravel 13, PHP 8.3+. Serves the staff admin (`resources/views/admin.blade.php`, `resources/js/admin*.js`, `resources/css/admin.css`, vanilla JS) and the JSON routes in `routes/web.php`.
-- `telegram_mini_app_appointment/`: React 19 + Vite patient app. It is UI only: static data, demo code `123456`, no API calls.
+- `dinist_system/telegram_mini_app_appointment/`: React 19 + Vite patient app. It is UI only: static data, demo code `123456`, no API calls.
 - `dinist_system/resources/js/clinic-mini-app.js`: a second, vanilla mini app that already calls the real `/clinic/telegram/*` routes. Use it as the reference for API integration.
 - `docker/`: app + MySQL 8.4.
 
