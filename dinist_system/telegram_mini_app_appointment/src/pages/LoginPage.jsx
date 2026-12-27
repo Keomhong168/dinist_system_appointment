@@ -1,26 +1,46 @@
+import { useEffect, useRef } from 'react'
 import useLanguage from '../i18n/useLanguage'
-import { usePatientMutation } from '../hooks/usePatientApi'
-import { MutationState } from '../components/common/PatientStates'
+import { mountAccessCode } from '../accessCode'
+import { loginSettings, patientApi, telegram } from '../api/patientApi'
 
 export default function LoginPage({ onLogin }) {
-  const { t } = useLanguage()
-  const mutation = usePatientMutation()
+  const { language, t, toggleLanguage } = useLanguage()
+  const settings = useRef(null)
+  const container = useRef(null)
 
-  function activate(event) {
-    event.preventDefault()
-    const code = new FormData(event.currentTarget).get('code')
-    mutation.submit('/activate', 'POST', { code }, onLogin)
-  }
+  useEffect(() => {
+    const controller = new AbortController()
+    settings.current = loginSettings(language, controller.signal)
+    settings.current.then(({ demoToken, contact }) => {
+      if (controller.signal.aborted) return
+      const tip = container.current.querySelector('.code-tip')
+      tip.hidden = Boolean(demoToken)
+      tip.querySelector('a')?.remove()
+      if (contact) {
+        const link = document.createElement('a')
+        link.href = contact
+        link.textContent = t(contact.startsWith('tel:') ? 'callClinic' : 'openTelegram')
+        tip.append(' ', link)
+      }
+    }).catch(() => { /* Keep the translated help text if contact details are unavailable. */ })
+    return () => controller.abort()
+  }, [language, t])
 
-  return (
-    <section className="portal-card">
-      <h1>{t('activate')}</h1>
-      <p>{t('accessHelp')}</p>
-      <form className="portal-form" onSubmit={activate} aria-busy={mutation.loading}>
-        <label>{t('accessCode')}<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>
-        <MutationState mutation={mutation} validation="invalidCode" />
-        <button className="portal-primary" disabled={mutation.loading}>{t(mutation.loading ? 'saving' : 'activate')}</button>
-      </form>
-    </section>
-  )
+  // Reuse the login controls across language changes.
+  const update = useRef(null)
+  useEffect(() => {
+    const labels = t('codeScreen', { returnObjects: true })
+    const activate = async code => {
+      if (!telegram?.initData) await settings.current
+      await patientApi('/activate', { method: 'POST', body: { code }, language })
+      onLogin()
+    }
+    const change = next => {
+      if (next !== language) toggleLanguage()
+    }
+    if (update.current) update.current(labels, language, activate, change)
+    else update.current = mountAccessCode(container.current, labels, activate, change, language)
+  }, [language, t, toggleLanguage, onLogin])
+
+  return <main ref={container} />
 }

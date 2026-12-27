@@ -13,6 +13,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // The staff switcher writes only this public language preference.
+        $middleware->encryptCookies(except: ['staff_language']);
+
         // Signed Telegram initData authenticates these endpoints independently of browser sessions.
         $middleware->validateCsrfTokens(except: ['clinic/telegram/activate', 'clinic/telegram/profile', 'clinic/telegram/appointments', 'clinic/telegram/appointments/*/requests']);
     })

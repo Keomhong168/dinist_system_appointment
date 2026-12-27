@@ -1,5 +1,15 @@
 // Translate visible admin labels while keeping record keys and page IDs stable.
 const khmer = {
+  // Staff welcome slides and controls.
+  'Welcome': 'សូមស្វាគមន៍',
+  'Welcome to Dinist Clinic': 'សូមស្វាគមន៍មកកាន់គ្លីនិក Dinist',
+  'Choose a task from the sidebar to begin.': 'សូមជ្រើសរើសការងារពីម៉ឺនុយចំហៀង ដើម្បីចាប់ផ្តើម។',
+  'Patient care and appointments': 'ការថែទាំអ្នកជំងឺ និងការណាត់ជួប',
+  'Review upcoming visits and appointment requests.': 'ពិនិត្យការណាត់ជួបនាពេលខាងមុខ និងសំណើណាត់ជួប។',
+  'Dental services and treatments': 'សេវាកម្ម និងការព្យាបាលធ្មេញ',
+  'Explore clinic services and treatment records.': 'មើលសេវាកម្មគ្លីនិក និងកំណត់ត្រាព្យាបាល។',
+  'Previous slide': 'ស្លាយមុន', 'Next slide': 'ស្លាយបន្ទាប់',
+  'Play slideshow': 'បន្តបង្ហាញស្លាយ', 'Pause slideshow': 'ផ្អាកការបង្ហាញស្លាយ',
   'Staff Member':'បុគ្គលិក',
 
   'Staff Permissions':'សិទ្ធិរបស់បុគ្គលិក', 'Use role defaults':'ប្រើសិទ្ធិតាមតួនាទី', 'Resize sidebar':'ប្ដូរទទឹងរបារចំហៀង', 'Drag to resize sidebar':'អូសដើម្បីប្ដូរទទឹងរបារចំហៀង',

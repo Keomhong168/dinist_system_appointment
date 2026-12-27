@@ -9,7 +9,11 @@ services:
       - "127.0.0.1:${LARAVEL_PORT:-8000}:80"
     volumes:
       - ../dinist_system:/var/www/html
+      - ./start-local.sh:/start-local.sh:ro
+      - patient_demo:/demo
+    command: ["sh", "/start-local.sh"]
     environment:
+      DINIST_LOCAL_DEMO: "${DINIST_LOCAL_DEMO:-true}"
       DB_CONNECTION: mysql
       DB_HOST: mysql
       DB_PORT: 3306
@@ -91,5 +95,6 @@ services:
 # Persist MySQL data and isolate Linux Node dependencies.
 volumes:
   mysql_data:
+  patient_demo:
   node_modules:
   react_node_modules:

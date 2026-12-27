@@ -24,7 +24,12 @@ class ClinicDemoSeeder extends Seeder
             $dentist = $this->staff('dentist', 'Demo Dentist', 'dentist');
             $this->staff('receptionist', 'Demo Receptionist', 'receptionist');
 
-            $patientId = $this->demoRecord('clinic_patients', ['email' => 'patient@clinic-demo.test'], [
+            // Preserve customized profiles only in the single-patient preview database.
+            $identity = DB::getDefaultConnection() === 'clinic_demo'
+                ? ['id' => 1]
+                : ['email' => 'patient@clinic-demo.test'];
+            $patientId = $this->demoRecord('clinic_patients', $identity, [
+                'email' => 'patient@clinic-demo.test',
                 'first_name' => 'Demo',
                 'last_name' => 'Patient',
                 'gender' => 'Other',

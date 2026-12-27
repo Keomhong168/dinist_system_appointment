@@ -31,6 +31,12 @@ return [
     */
 
     'connections' => [
+        'clinic_demo' => [
+            'driver' => 'sqlite',
+            'database' => '/demo/patient.sqlite',
+            'prefix' => '',
+            'foreign_key_constraints' => true,
+        ],
 
         'sqlite' => [
             'driver' => 'sqlite',

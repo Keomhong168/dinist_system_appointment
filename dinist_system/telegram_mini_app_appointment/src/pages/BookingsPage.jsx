@@ -1,3 +1,4 @@
+import Icon from '../components/common/Icon'
 import { useState } from 'react'
 import { usePatientMutation, usePatientQuery } from '../hooks/usePatientApi'
 import { ErrorState, LoadingState, MutationState, Pagination } from '../components/common/PatientStates'
@@ -57,7 +58,7 @@ function BookingForm({ options, appointment, onSaved }) {
   )
 }
 
-function Appointment({ appointment, onReschedule, onUpdate }) {
+export function Appointment({ appointment, onReschedule, onUpdate }) {
   const { t, language } = useLanguage()
   const mutation = usePatientMutation()
   const canChange = appointment.status === 'confirmed' && !appointment.request_type
@@ -70,22 +71,25 @@ function Appointment({ appointment, onReschedule, onUpdate }) {
     <article className="portal-card">
       <h3>{appointment.service}</h3>
       {appointment.doctor_name && <p>{appointment.doctor_name}</p>}
-      <p>{clinicDate(appointment.appointment_date, language)} · {clinicTime(appointment.start_time, language)} – {clinicTime(appointment.end_time, language)}</p>
-      <p className="portal-status">{t('status.' + appointment.status)}</p>
+      <div className="portal-visit-time">
+        <span><Icon name="calendar" size={16} />{clinicDate(appointment.appointment_date, language)}</span>
+        <span><Icon name="clock" size={16} />{clinicTime(appointment.start_time, language)} – {clinicTime(appointment.end_time, language)}</span>
+      </div>
+      <p className="portal-status" data-status={appointment.status}>{t('status.' + appointment.status)}</p>
       {appointment.request_type && <p>{t('requestPending')}</p>}
       {canChange && <div className="portal-actions">
         {appointment.service_id && <button disabled={mutation.loading} onClick={() => onReschedule(appointment)}>{t('reschedule')}</button>}
-        <button disabled={mutation.loading} onClick={cancel}>{t(mutation.loading ? 'saving' : 'cancelVisit')}</button>
+        <button className="cancel-request" disabled={mutation.loading} onClick={cancel}>{t(mutation.loading ? 'saving' : 'cancelVisit')}</button>
       </div>}
       <MutationState mutation={mutation} />
     </article>
   )
 }
 
-export default function BookingsPage() {
+export default function BookingsPage({ initialForm = null }) {
   const { t } = useLanguage()
   const [page, setPage] = useState(1)
-  const [form, setForm] = useState(null)
+  const [form, setForm] = useState(initialForm)
   const [notice, setNotice] = useState('')
   const appointments = usePatientQuery('/appointments?page=' + page)
   const options = usePatientQuery(form ? '/options' : null)
@@ -104,6 +108,8 @@ export default function BookingsPage() {
     <>
       <div className="portal-heading">
         <h1>{t(form?.appointment ? 'reschedule' : form ? 'book' : 'myBookings')}</h1>
+        {!form && <button type="button" className="portal-refresh" aria-label={t('refresh')} title={t('refresh')}
+          disabled={appointments.loading} onClick={appointments.refresh}><Icon name="refresh" size={18} /></button>}
         <button type="button" onClick={() => showForm(form ? null : {})}>{t(form ? 'back' : 'book')}</button>
       </div>
       {notice && <p className="portal-state" role="status">{t(notice)}</p>}
@@ -117,7 +123,6 @@ export default function BookingsPage() {
         {appointments.loading && <LoadingState />}
         <ErrorState error={appointments.error} retry={appointments.refresh} />
         {appointments.data && <>
-          <button className="portal-refresh" onClick={appointments.refresh}>{t('refresh')}</button>
           {!appointments.data.data.length && <p className="portal-state" role="status">{t('noBookings')}</p>}
           {appointments.data.data.map(appointment => <Appointment key={appointment.id} appointment={appointment}
             onReschedule={item => showForm({ appointment: item })} onUpdate={() => updated('requestSent')} />)}

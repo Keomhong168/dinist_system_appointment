@@ -75,3 +75,32 @@ test('row actions use icons with accessible translated names and no visible word
   const html=app.actions({id:1,status:'active'});
   assert.match(html,/aria-label="View"/);assert.match(html,/title="Edit"/);assert.match(html,/<svg>/);assert.doesNotMatch(html,/>View<|>Edit<|>Archive</);
 });
+
+// The overview should start both requests before either one finishes.
+test('dashboard loads in parallel and preserves selected dates', async () => {
+  const calls = [];
+  const app = ui(async (_, path) => {
+    calls.push(path);
+    return path.endsWith('/bootstrap') ? metadata() : {data:{patients:12, pending:1}};
+  });
+  app.page = app.module = 'dashboard';
+  const pending = app.load();
+  assert.deepEqual(calls, ['/admin/clinic/bootstrap', '/admin/clinic/summary']);
+  assert.match(app.html('dashboard'), /admin-page-loading/);
+  await pending;
+  assert.match(app.html('dashboard'), /<strong>12<\/strong>/);
+  app.from = '2026-10-10';
+  await app.load();
+  assert.equal(calls.at(-1), '/admin/clinic/summary?from=2026-10-10&to=2026-10-24');
+});
+
+// All module types use one accessible loader, including pending requests.
+test('admin modules share the page skeleton', () => {
+  const app = ui(() => new Promise(() => {}));
+  for (const page of ['dashboard-pending', 'patients', 'calendar', 'services', 'payments', 'today-summary']) {
+    const html = app.html(page);
+    assert.match(html, /admin-page-loading/);
+    assert.match(html, /role="status"/);
+    assert.match(html, page === 'today-summary' ? /stat-grid/ : /loading-rows/);
+  }
+});

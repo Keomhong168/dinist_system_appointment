@@ -4,6 +4,9 @@
 
 ### Done
 
+- React is the only patient UI at `/mini-app`. Removed the Blade patient view, legacy script, styles and build flag. Build the React project before Laravel tests and deployment.
+- Verified browser login with `123456` and booking options against the isolated local SQLite preview. Signed Telegram requests continue to use the authenticated patient API. No new packages, environment changes or migrations.
+
 - Connected the React Mini App to signed Telegram activation, options, available slots, appointments, and cancellation and reschedule requests. Removed the demo login and static patient records.
 - Added authenticated profile view and contact updates, treatment history, and invoice balances. Patient-facing records are scoped to the verified Telegram identity. The appointment response excludes staff-only fields.
 - Staff approval is the confirmation step. The existing notification outbox, visit completion, invoicing, and payment entry are used end to end. The React app displays pending and confirmed statuses.
@@ -13,7 +16,7 @@
 ### In progress
 
 - Live Telegram verification is blocked. The local clinic reports no configured bot token, and a registered public HTTPS test Mini App URL is needed. Verify activation, booking, approval notification, and the treatment and invoice screens from a real Telegram client before cutover.
-- The vanilla app remains the default. Set `TELEGRAM_REACT_MINI_APP=true` in the test Laravel process environment to opt in. When testing with cached Laravel configuration, rebuild or clear that cache. Keep fake records and a test bot for the smoke test.
+- Next, verify a signed Telegram launch against the React build using a test bot and fictional records.
 - npm reported one high and one critical audit finding in the React install. Review before release.
 
 ### Changes and how to test

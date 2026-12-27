@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import BottomNavigation from './components/layout/BottomNavigation'
 import BrandBar from './components/layout/BrandBar'
 import { ErrorState, LoadingState } from './components/common/PatientStates'
 import { telegram } from './api/patientApi'
 import { usePatientQuery } from './hooks/usePatientApi'
-import useLanguage from './i18n/useLanguage'
+import PatientHomePage from './pages/PatientHomePage'
+import VisitDialog from './components/patient/VisitDialog'
 import BillingPage from './pages/BillingPage'
 import BookingsPage from './pages/BookingsPage'
 import CarePlanPage from './pages/CarePlanPage'
@@ -13,17 +14,22 @@ import LoginPage from './pages/LoginPage'
 import './App.css'
 
 const navigation = [
+  { label: 'Home', icon: 'home' },
   { label: 'Bookings', icon: 'calendar' },
-  { label: 'Appointments', icon: 'tooth' },
-  { label: 'Billing', icon: 'wallet' },
+  { label: 'Appointments', icon: 'clipboard' },
+  { label: 'Billing', icon: 'card' },
   { label: 'Profile', icon: 'user' },
 ]
-const pages = { Bookings: BookingsPage, Appointments: CarePlanPage, Billing: BillingPage, Profile: ProfilePage }
+const pages = { Home: PatientHomePage, Bookings: BookingsPage, Appointments: CarePlanPage, Billing: BillingPage, Profile: ProfilePage }
 
 export default function App() {
-  const { t } = useLanguage()
-  const [page, setPage] = useState('Bookings')
-  const profile = usePatientQuery(telegram?.initData ? '/profile' : null)
+  const [page, setPage] = useState('Home')
+  const [dialog, setDialog] = useState(null)
+  const [initialForm, setInitialForm] = useState(null)
+  const [preview, setPreview] = useState(false)
+  const authenticated = Boolean(telegram?.initData || preview)
+  const profile = usePatientQuery(authenticated ? '/profile' : null)
+  const content = useRef(null)
   const Page = pages[page]
 
   useEffect(() => {
@@ -31,23 +37,30 @@ export default function App() {
     telegram?.expand?.()
   }, [])
 
-  function navigate(nextPage) {
-    if (nextPage === 'Profile') profile.refresh()
+  function navigate(nextPage, form = null) {
+    setDialog(null)
+    setInitialForm(form)
+    if (nextPage === 'Profile' || (nextPage === 'Home' && page === 'Profile')) profile.refresh()
     setPage(nextPage)
-    window.scrollTo(0, 0)
+    content.current?.scrollTo(0, 0)
+  }
+
+  if (!authenticated || profile.error?.status === 403 || profile.error?.status === 419) {
+    return <LoginPage onLogin={() => {
+      if (!telegram?.initData) setPreview(true)
+      profile.refresh()
+    }} />
   }
 
   return (
     <div className="app-shell">
-      <BrandBar />
-      <main className="portal-main">
-        {!telegram?.initData && <p className="portal-state portal-error" role="alert">{t('telegramRequired')}</p>}
+      <BrandBar onOpen={profile.data ? setDialog : null} />
+      <main ref={content} className={page === 'Home' && profile.data ? 'patient-dashboard home-dashboard' : 'portal-main'}>
         {profile.loading && <LoadingState />}
-        {profile.error?.status === 403
-          ? <LoginPage onLogin={profile.refresh} />
-          : <ErrorState error={profile.error} retry={profile.refresh} />}
-        {profile.data && <Page profile={profile.data.data} />}
+        <ErrorState error={profile.error} retry={profile.refresh} />
+        {profile.data && <Page key={page === 'Bookings' ? initialForm?.appointment?.id ?? page : page} profile={profile.data.data} onNavigate={navigate} onOpen={setDialog} initialForm={initialForm} />}
       </main>
+      {dialog && <VisitDialog mode={dialog} onClose={() => setDialog(null)} onNavigate={navigate} />}
       {profile.data && <BottomNavigation items={navigation} activeItem={page} onNavigate={navigate} />}
     </div>
   )

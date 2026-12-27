@@ -27,11 +27,12 @@ export function MutationState({ mutation, success, validation }) {
 
 export function Pagination({ page, result, setPage }) {
   const { t } = useLanguage()
-  if (!result || result.last_page <= 1) return null
+  const lastPage = result?.meta?.last_page ?? result?.last_page ?? 1
+  if (lastPage <= 1) return null
   return (
     <div className="portal-actions">
       <button disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('previous')}</button>
-      <button disabled={page >= result.last_page} onClick={() => setPage(page + 1)}>{t('next')}</button>
+      <button disabled={page >= lastPage} onClick={() => setPage(page + 1)}>{t('next')}</button>
     </div>
   )
 }

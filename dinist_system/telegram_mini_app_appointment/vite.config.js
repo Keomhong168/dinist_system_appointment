@@ -14,7 +14,12 @@ export default defineConfig(({ command }) => ({
       watch: { usePolling: true },
     } : {}),
     proxy: {
-      '/clinic/telegram': dockerApi ?? 'http://127.0.0.1:8000',
+      // Serve the same public flags and slide images during React development.
+      '^/(flags_language/|welcome-[0-9]+[.]jpg$)': dockerApi ?? 'http://127.0.0.1:8000',
+      '^/clinic/(demo/|mini-app/settings|telegram/)': {
+        target: dockerApi ?? 'http://127.0.0.1:8000',
+        changeOrigin: false, // Preserve the loopback host for Laravel’s local preview guard.
+      },
     },
   },
   build: {

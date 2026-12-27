@@ -13,6 +13,12 @@
     RewriteCond %{HTTP:x-xsrf-token} .
     RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
 
+    # Let Laravel guard the patient entry even though Vite creates this directory.
+    <If "%{REQUEST_URI} == '/mini-app'">
+        DirectorySlash Off
+    </If>
+    RewriteRule ^mini-app/?$ index.php [END]
+
     # Redirect Trailing Slashes If Not A Folder...
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteCond %{REQUEST_URI} (.+)/$

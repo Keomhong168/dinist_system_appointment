@@ -9,12 +9,14 @@ use App\Http\Controllers\TelegramPatientController;
 use App\Http\Middleware\AuthenticateTelegramPatient;
 use App\Http\Middleware\ClinicAccess;
 use App\Http\Middleware\EnsureEmployeeIsActive;
+use App\Http\Middleware\LocalDemoPatient;
 use App\Http\Middleware\PatientTelegramLocale;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
+// Keep signed-in staff in the admin workspace.
+Route::get('/', function (Request $request) {
+    return $request->user() ? to_route('admin') : view('welcome');
 });
 
 // Protect every module equally; roles will receive narrower permissions later.
@@ -48,18 +50,25 @@ Route::middleware(['auth', EnsureEmployeeIsActive::class, ClinicAccess::class])-
 });
 
 // Serve the patient Mini App inside the authorized Laravel project.
-Route::get('/clinic/mini-app', function (Request $request, ClinicSettings $settings) {
+Route::get('/clinic/mini-app', function (Request $request) {
+    return $request->user() ? to_route('admin') : to_route('clinic.mini-app', $request->query());
+});
+
+Route::get('/mini-app', function (Request $request) {
+    if ($request->user()) {
+        return to_route('admin');
+    }
+
     $entry = public_path('mini-app/index.html');
+    abort_unless(is_file($entry), 503);
 
-    if (config('services.telegram.react_mini_app') && is_file($entry)) {
-        return response()->file($entry, ['Cache-Control' => 'no-cache']);
-    }
+    return response()->file($entry, ['Cache-Control' => 'no-cache']);
+})->name('clinic.mini-app');
 
-    $language = $request->query('lang');
-    if (in_array($language, ['km', 'en'], true)) {
-        $request->session()->put('clinic_mini_app_language', $language);
+Route::get('/clinic/mini-app/settings', function (Request $request, ClinicSettings $settings) {
+    if (LocalDemoPatient::enabled($request)) {
+        return response()->json(['demoToken' => csrf_token()])->header('Cache-Control', 'private, no-store');
     }
-    app()->setLocale($request->session()->get('clinic_mini_app_language', 'km'));
 
     $bot = $settings->get('telegram-bot');
     $username = ltrim((string) ($bot['bot_username'] ?? ''), '@');
@@ -67,21 +76,42 @@ Route::get('/clinic/mini-app', function (Request $request, ClinicSettings $setti
         ? 'https://t.me/'.$username
         : null;
 
-    return response()->view('clinic-mini-app', ['botUrl' => $botUrl]);
-})->name('clinic.mini-app');
+    $phone = trim((string) ($settings->get('clinic-settings')['phone'] ?? ''));
+    $dial = preg_replace('/[ ()-]/', '', $phone);
+    $clinicPhone = preg_match('/^\+?[0-9]{6,15}$/D', $dial) ? $dial : null;
+
+    return response()->json(['contact' => $botUrl ?? ($clinicPhone ? 'tel:'.$clinicPhone : null)]);
+});
+
+$patientRoutes = function (): void {
+    Route::get('/options', 'options');
+    Route::get('/availability', 'availability');
+    Route::get('/appointments', 'index');
+    Route::post('/appointments', 'store');
+    Route::post('/appointments/{appointment}/requests', 'requestChange')->whereNumber('appointment');
+    Route::get('/treatments', 'history');
+    Route::get('/invoices', 'invoices');
+    Route::get('/profile', 'profile');
+    Route::patch('/profile', 'updateProfile');
+};
 
 // Telegram routes verify fresh signed initData on every request.
-Route::prefix('clinic/telegram')->middleware([PatientTelegramLocale::class, 'throttle:telegram'])->group(function (): void {
+Route::prefix('clinic/telegram')->middleware([PatientTelegramLocale::class, 'throttle:telegram'])->group(function () use ($patientRoutes): void {
     Route::post('/activate', [TelegramPatientController::class, 'activate'])->middleware('throttle:telegram-activation');
-    Route::middleware(AuthenticateTelegramPatient::class)->controller(TelegramPatientController::class)->group(function (): void {
-        Route::get('/options', 'options');
-        Route::get('/availability', 'availability');
-        Route::get('/appointments', 'index');
-        Route::post('/appointments', 'store');
-        Route::post('/appointments/{appointment}/requests', 'requestChange')->whereNumber('appointment');
-        Route::get('/treatments', 'history');
-        Route::get('/invoices', 'invoices');
-        Route::get('/profile', 'profile');
-        Route::patch('/profile', 'updateProfile');
-    });
+    Route::middleware(AuthenticateTelegramPatient::class)->controller(TelegramPatientController::class)->group($patientRoutes);
 });
+
+if (app()->environment('local') && config('services.telegram.local_demo')) {
+    Route::prefix('clinic/demo')->middleware(PatientTelegramLocale::class)->group(function () use ($patientRoutes): void {
+        Route::post('/activate', function (Request $request) {
+            abort_unless(LocalDemoPatient::enabled($request), 404);
+            $request->validate(['code' => ['required', 'string', 'in:123456']]);
+            $request->session()->migrate(true);
+            $request->session()->put('clinic_demo', true);
+
+            return response()->json(['ok' => true]);
+        })->middleware('throttle:10,1');
+
+        Route::middleware(LocalDemoPatient::class)->controller(TelegramPatientController::class)->group($patientRoutes);
+    });
+}

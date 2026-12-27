@@ -17,6 +17,31 @@ class PatientPortal
             ->select('clinic_appointments.*', 'users.name as doctor_name');
     }
 
+    public function appointmentDates(int $patient, string $date): array
+    {
+        $month = CarbonImmutable::parse($date)->startOfMonth();
+
+        return DB::table('clinic_appointments')->where('patient_id', $patient)
+            ->whereBetween('appointment_date', [$month->toDateString(), $month->endOfMonth()->toDateString()])
+            ->distinct()->orderBy('appointment_date')->pluck('appointment_date')->all();
+    }
+
+    public function upcoming(int $patient): Builder
+    {
+        $now = $this->settings->now();
+
+        return $this->appointments()->where('clinic_appointments.patient_id', $patient)
+            ->whereIn('clinic_appointments.status', ['confirmed', 'pending'])
+            ->where(function (Builder $query) use ($now) {
+                $query->where('appointment_date', '>', $now->toDateString())
+                    ->orWhere(function (Builder $today) use ($now) {
+                        $today->where('appointment_date', $now->toDateString())
+                            ->where('end_time', '>', $now->toTimeString());
+                    });
+            })
+            ->orderBy('appointment_date')->orderBy('start_time')->orderBy('clinic_appointments.id');
+    }
+
     public function history(int $patient): Builder
     {
         return DB::table('clinic_treatments as treatment')

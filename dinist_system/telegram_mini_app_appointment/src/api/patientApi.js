@@ -1,5 +1,17 @@
 export const telegram = window.Telegram?.WebApp
 
+let demoToken
+
+export async function loginSettings(language, signal) {
+  const response = await fetch('/clinic/mini-app/settings', {
+    signal, cache: 'no-store', headers: { Accept: 'application/json', 'Accept-Language': language },
+  })
+  if (!response.ok) throw new PatientApiError(response.status)
+  const settings = await response.json()
+  if (!telegram?.initData) demoToken = settings.demoToken
+  return settings
+}
+
 export class PatientApiError extends Error {
   constructor(status) {
     super(String(status))
@@ -9,8 +21,8 @@ export class PatientApiError extends Error {
 
 export async function patientApi(path, { method = 'GET', body, signal, language = 'km' } = {}) {
   const initData = telegram?.initData
-  if (!initData) throw new PatientApiError(401)
-  const response = await fetch('/clinic/telegram' + path, {
+  if (!initData && !demoToken) throw new PatientApiError(401)
+  const response = await fetch((initData ? '/clinic/telegram' : '/clinic/demo') + path, {
     method,
     signal,
     credentials: 'same-origin',
@@ -18,7 +30,7 @@ export async function patientApi(path, { method = 'GET', body, signal, language 
     headers: {
       Accept: 'application/json',
       'Accept-Language': language,
-      'X-Telegram-Init-Data': initData,
+      ...(initData ? { 'X-Telegram-Init-Data': initData } : { 'X-CSRF-TOKEN': demoToken }),
       ...(body && { 'Content-Type': 'application/json' }),
     },
     body: body && JSON.stringify(body),

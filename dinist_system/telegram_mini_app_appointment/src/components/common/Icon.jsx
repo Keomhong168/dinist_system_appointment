@@ -1,4 +1,5 @@
 const paths = {
+  refresh: <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />,
   logout: <><path d="M9 4H4v16h5M10 12h11m-4-4 4 4-4 4"/></>,
   user: <><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5"/></>,
   calendar: <><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 9h16M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01"/></>,

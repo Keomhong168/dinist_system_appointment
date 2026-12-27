@@ -6,7 +6,8 @@ export function usePatientQuery(path) {
   const { language } = useLanguage()
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState(null)
-  const key = JSON.stringify([path, language, revision])
+  // Keep forms mounted while the same record refreshes in another language.
+  const key = JSON.stringify([path, revision])
   const refresh = useCallback(() => setRevision(value => value + 1), [])
 
   useEffect(() => {

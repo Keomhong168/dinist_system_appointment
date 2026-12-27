@@ -9,7 +9,7 @@ export default defineConfig({
     plugins: [
         laravel({
             // Build the clinic admin and patient assets alongside the existing welcome assets.
-            input: ['resources/css/app.css', 'resources/js/app.js', 'resources/css/admin.css', 'resources/js/admin.js', 'resources/js/clinic-mini-app.js'],
+            input: ['resources/css/app.css', 'resources/js/app.js', 'resources/css/admin.css', 'resources/js/admin.js', 'resources/js/employee-login.js'],
             refresh: true,
             fonts: [
                 bunny('Instrument Sans', {

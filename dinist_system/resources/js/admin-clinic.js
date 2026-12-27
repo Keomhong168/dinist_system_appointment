@@ -35,8 +35,10 @@ export class AdminClinic {
     if (page !== this.page) {
       this.meta = null; this.data = []; this.result = {}; this.page = page; this.module = this.moduleFor(page); this.mode = page === 'add-patient' ? 'create' : 'list'; this.pageNumber = 1; this.search = ''; this.status = ''; this.error = ''; this.notice = ''; this.draft = {}; this.load();
     }
+    if (this.loading) return this.pageLoading(page);
+    if (page === 'dashboard' && this.error) return `<section class="card form-card" role="alert">${this.esc(this.error)} ${this.button('reload','Try again')}</section>`;
     if (!this.meta && this.error) return `<section class="card form-card"><p role="alert">${this.esc(this.error)}</p>${this.button('reload','Try again')}</section>`;
-    if (this.loading || !this.meta) return `<section class="card form-card" role="status">${this.esc(this.tr('Loading clinic data...'))}</section>`;
+    if (!this.meta) return this.pageLoading(page);
     const message = this.error ? `<div class="employee-form-errors" role="alert">${this.esc(this.error)} ${this.button('reload','Try again')}</div>` : '';
     const notice = this.notice ? `<div class="employee-form-note" role="status">${this.esc(this.notice)}</div>` : '';
     if (this.mode === 'history') return message + this.heading('Delivery history','',this.button('back','Back to list')) + `<section class="card form-card"><pre class="business-history">${this.esc((this.history||[]).map(row=>`${row.created_at} · ${row.status} · ${row.error||('Telegram message '+(row.telegram_message_id||'—'))}`).join('\n'))}</pre></section>`;
@@ -54,7 +56,22 @@ export class AdminClinic {
     this.loading = true;
     if (this.meta) this.rerender();
     try {
+      // The summary endpoint defaults to the same clinic month as bootstrap.
+      if (this.page === 'dashboard') {
+        const range = this.from && this.to ? '?' + new URLSearchParams({from:this.from, to:this.to}) : '';
+        const [, result] = await Promise.all([
+          this.init(),
+          this.request('GET', '/admin/clinic/summary' + range),
+        ]);
+        if (generation !== this.generation || this.page !== 'dashboard') return;
+        this.result = result;
+        this.summary = result.data;
+        this.pending = result.data.pending;
+        this.error = '';
+        return;
+      }
       await this.init();
+      if (generation !== this.generation || !this.page) return;
       const module = this.module;
       const params = new URLSearchParams({page:this.pageNumber,per_page:15,search:this.search});
       if (this.status) params.set('status',this.status);
@@ -297,6 +314,20 @@ export class AdminClinic {
       if(this.page!==photoPage||this.draft.id!==photoId) return;
       this.draft.photo_data=photo;this.draft.has_photo=false;this.photoRemoved=false;this.error='';this.rerender();
     } catch(error) {this.error=error.message;this.rerender();}
+  }
+  // Share the loading state while matching overview cards or list rows.
+  pageLoading(page, label = 'Loading clinic data...') {
+    const overview = ['dashboard', 'today-summary'].includes(page);
+    const placeholders = overview
+      ? `<div class="stat-grid">${'<div class="stat-card"></div>'.repeat(8)}</div><div class="card quick-section"></div>`
+      : `<div class="card loading-rows">${'<span></span>'.repeat(5)}</div>`;
+    return `<section class="admin-page-loading" role="status" aria-label="${this.esc(this.tr(label))}">
+      <div aria-hidden="true">
+        <div class="loading-title"></div>
+        <div class="card filter-card"><span></span><span></span></div>
+        ${placeholders}
+      </div>
+    </section>`;
   }
   dashboard() {
     const s=this.summary;

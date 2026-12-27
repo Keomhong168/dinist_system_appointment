@@ -16,22 +16,42 @@ use Illuminate\View\View;
 
 class SessionController extends Controller
 {
-    public function create(): View
+    public function create(Request $request): View
     {
+        // Remember explicit selections beyond logout on this browser.
+        $language = $request->query('lang');
+        if (in_array($language, ['km', 'en'], true)) {
+            cookie()->queue('staff_language', $language, 525600, '/', null, $request->isSecure(), false);
+        } else {
+            $language = $request->cookie('staff_language', $request->session()->get('employee_login_language'));
+        }
+        $language = $language === 'en' ? 'en' : 'km';
+        $request->session()->put('employee_login_language', $language);
+        app()->setLocale($language);
+
         return view('auth.login');
     }
 
     // Use Laravel sessions and rate-limit credentials by both email and IP.
     public function store(Request $request): JsonResponse|RedirectResponse
     {
-        $credentials = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string']], ['required' => 'This field is required.', 'email' => 'Please enter a valid email address.']);
+        // The login switcher can change language without a new GET request.
+        $language = $request->cookie('staff_language', $request->session()->get('employee_login_language'));
+        app()->setLocale($request->expectsJson() || $language === 'en' ? 'en' : 'km');
+        $credentials = $request->validate([
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string'],
+        ], [
+            'required' => __('employee_login.required'),
+            'email' => __('employee_login.email_invalid'),
+        ]);
         $key = 'employee-login:'.hash('sha256', Str::lower($credentials['email']).'|'.$request->ip());
         if (RateLimiter::tooManyAttempts($key, 5)) {
-            throw ValidationException::withMessages(['email' => 'Too many login attempts. Please try again later.']);
+            throw ValidationException::withMessages(['email' => __('employee_login.rate_limited')]);
         }
         if (! Auth::attempt([...$credentials, 'status' => 'active'])) {
             RateLimiter::hit($key, 60);
-            throw ValidationException::withMessages(['email' => 'The email or password is incorrect.']);
+            throw ValidationException::withMessages(['email' => __('employee_login.invalid_credentials')]);
         }
         // Audit successful sign-ins without storing submitted credentials.
         DB::table('clinic_audit_logs')->insert(['user_id' => Auth::id(), 'action' => 'LOGIN', 'module' => 'authentication', 'ip_address' => $request->ip(), 'created_at' => now()]);

@@ -68,7 +68,7 @@ docker compose -f docker/compose.yaml logs -f vite react
 ```
 
 - [Laravel staff admin](http://localhost:8000/admin) reloads after Blade changes and updates CSS and JavaScript through Vite.
-- [React Mini App preview](http://localhost:5174/) updates after React edits. Patient API requests require a valid Telegram launch.
+- [React Mini App preview](http://localhost:5174/) updates after React edits. It proxies the same Laravel patient APIs as the built app.
 
 Save edits and leave the containers running while you work. When you finish, stop the stack:
 
@@ -79,3 +79,17 @@ docker compose -f docker/compose.yaml stop
 The next time you work, open Docker Desktop and run the same `up -d` command. Docker reuses the MySQL and dependency volumes. There is no need to reimport your database or rebuild frontend assets for ordinary edits. Run migrations if you pull new migrations from Git.
 
 Use `stop` for normal shutdown. The `down -v` command deletes the local database volume along with the other project volumes.
+
+### Test the Mini App without Telegram
+
+From the repository root, run `docker compose -f docker/compose.yaml up -d`.
+Build the patient UI before the first visit and after edits with `npm --prefix dinist_system/telegram_mini_app_appointment run build`.
+Open [the patient page](http://localhost:8000/mini-app) in a browser.
+Enter **123456**. The code is reusable after restarts.
+Use fictional data only. Everyone using this local demo shares one test patient.
+Demo bookings persist in the `patient_demo` SQLite volume and do not appear in the MySQL staff dashboard.
+
+This works with the React Mini App in Laravel's local environment on localhost or 127.0.0.1.
+Telegram launches with signed data still use the regular API. To disable the demo, run
+`DINIST_LOCAL_DEMO=false docker compose -f docker/compose.yaml up -d app`.
+Keep the flag disabled when sharing the app through a tunnel.

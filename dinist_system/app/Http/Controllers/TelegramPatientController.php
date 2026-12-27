@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\AppointmentWorkflow;
 use App\ClinicSettings;
 use App\Http\Requests\AppointmentChangeRequest;
+use App\Http\Requests\PatientAppointmentsRequest;
 use App\Http\Requests\PatientProfileRequest;
 use App\Http\Requests\PatientSlotRequest;
 use App\Http\Resources\PatientAppointmentResource;
@@ -45,12 +46,27 @@ class TelegramPatientController extends Controller
         return response()->json(['data' => ['patient_id' => $patient->id, 'name' => $patient->first_name.' '.$patient->last_name]]);
     }
 
-    public function index(Request $request, PatientPortal $portal): JsonResponse
+    public function index(PatientAppointmentsRequest $request, PatientPortal $portal): JsonResponse
     {
-        $page = $portal->appointments()->where('clinic_appointments.patient_id', $request->attributes->get('patient')->id)
-            ->orderByDesc('appointment_date')->orderByDesc('clinic_appointments.id')->paginate(20);
+        $patient = $request->attributes->get('patient')->id;
+        if ($request->boolean('upcoming')) {
+            return PatientAppointmentResource::collection($portal->upcoming($patient)->paginate(20))->response();
+        }
 
-        return PatientAppointmentResource::collection($page)->response();
+        $query = $portal->appointments()->where('clinic_appointments.patient_id', $patient);
+        $date = $request->validated('date');
+        $extra = [];
+        if ($request->boolean('calendar')) {
+            $date ??= app(ClinicSettings::class)->now()->toDateString();
+            $extra = ['selected' => $date, 'dates' => $portal->appointmentDates($patient, $date)];
+        }
+        if ($date) {
+            $query->where('appointment_date', $date);
+        }
+
+        $page = $query->orderByDesc('appointment_date')->orderByDesc('clinic_appointments.id')->paginate(20);
+
+        return PatientAppointmentResource::collection($page)->additional($extra)->response();
     }
 
     public function options(): JsonResponse

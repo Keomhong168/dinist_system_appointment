@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="90" viewBox="0 0 60 30">
+    <!-- Offset the red diagonals within the white saltire. -->
+    <clipPath id="quarters"><path d="M0 0V15H30ZM60 0H30V15ZM0 30H30V15ZM60 30V15H30Z"/></clipPath>
+    <rect width="60" height="30" fill="#012169"/>
+    <path d="M0 0l60 30M60 0L0 30" stroke="white" stroke-width="6"/>
+    <path d="M0 0l60 30M60 0L0 30" stroke="#C8102E" stroke-width="4" clip-path="url(#quarters)"/>
+    <path d="M30 0v30M0 15h60" stroke="white" stroke-width="10"/>
+    <path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/>
+</svg>

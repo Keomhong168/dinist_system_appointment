@@ -1,47 +1,77 @@
-{{-- Keep the new employee login bilingual without changing the existing admin layout. --}}
-@php
-    $language = request('lang', old('lang', 'km')) === 'en' ? 'en' : 'km';
-    $labels = [
-        'Dinist system' => 'ប្រព័ន្ធ Dinist', 'Sign in' => 'ចូលប្រើប្រាស់',
-        'Use your employee account to continue.' => 'សូមប្រើគណនីបុគ្គលិករបស់អ្នកដើម្បីបន្ត។',
-        'Email' => 'អ៊ីមែល', 'Password' => 'ពាក្យសម្ងាត់',
-        'This field is required.' => 'សូមបំពេញប្រអប់នេះ។',
-        'Please enter a valid email address.' => 'សូមបញ្ចូលអ៊ីមែលត្រឹមត្រូវ។',
-        'The email or password is incorrect.' => 'អ៊ីមែល ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ។',
-        'Too many login attempts. Please try again later.' => 'បានព្យាយាមចូលច្រើនដងពេក។ សូមព្យាយាមម្ដងទៀតនៅពេលក្រោយ។',
-    ];
-    $t = fn ($text) => $language === 'km' ? ($labels[$text] ?? $text) : $text;
-@endphp
 <!DOCTYPE html>
-<html lang="{{ $language }}">
+<html lang="{{ app()->getLocale() }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ $t('Sign in') }} · {{ $t('Dinist system') }}</title>
-    @vite('resources/css/admin.css')
+    <title>{{ __('employee_login.title') }} · {{ __('employee_login.clinic') }}</title>
+    @vite(['resources/css/admin.css', 'resources/js/employee-login.js'])
 </head>
 <body class="employee-login-page">
-    <main class="card employee-login-card">
-        <nav class="employee-login-languages" aria-label="Language">
-            <a href="{{ route('login', ['lang' => 'km']) }}" lang="km" @if($language === 'km') aria-current="page" @endif>ខ្មែរ</a>
-            <a href="{{ route('login', ['lang' => 'en']) }}" lang="en" @if($language === 'en') aria-current="page" @endif>English</a>
-        </nav>
-        <h1>{{ $t('Dinist system') }}</h1>
-        <h2>{{ $t('Sign in') }}</h2>
-        <p>{{ $t('Use your employee account to continue.') }}</p>
-        @if($errors->any())
-            <div class="employee-form-errors" role="alert">
-                @foreach($errors->all() as $error)<p>{{ $t($error) }}</p>@endforeach
-            </div>
-        @endif
-        <form method="POST" action="{{ route('login.store') }}" class="employee-login-form">
-            @csrf
-            <input type="hidden" name="lang" value="{{ $language }}">
-            <label class="form-field"><span>{{ $t('Email') }}</span><input type="email" name="email" value="{{ old('email') }}" autocomplete="username" required autofocus></label>
-            <label class="form-field"><span>{{ $t('Password') }}</span><input type="password" name="password" autocomplete="current-password" required></label>
-            <button type="submit" class="btn btn-primary">{{ $t('Sign in') }}</button>
-        </form>
+    <x-staff-loading :language="app()->getLocale()" />
+    <main class="staff-login" aria-labelledby="staff-login-title">
+        <section class="staff-login-content">
+            {{-- Load both dictionaries once so switching never submits the form. --}}
+            <nav class="staff-login-languages"
+                data-translations="{{ json_encode(['km' => __('employee_login', [], 'km'), 'en' => __('employee_login', [], 'en')]) }}" aria-label="{{ __('employee_login.language') }}">
+                @foreach (['km', 'en'] as $language)
+                    <a href="{{ route('login', ['lang' => $language]) }}" lang="{{ $language }}"
+                        @if (app()->getLocale() === $language) aria-current="page" @endif>
+                        <img src="{{ asset('flags_language/'.($language === 'km' ? 'khmer.png' : 'uk.svg')) }}" alt="" width="22" height="16">
+                        {{ __('employee_login.language_'.$language) }}
+                    </a>
+                @endforeach
+            </nav>
+
+            {{-- Keep the clinic identity with the form on small screens. --}}
+            <span class="staff-login-brand-name">
+                {{ __('employee_login.clinic') }}
+            </span>
+            <header>
+                <h1 id="staff-login-title">{{ __('employee_login.title') }}</h1>
+                <p>{{ __('employee_login.intro') }}</p>
+            </header>
+
+            <form method="POST" action="{{ route('login.store') }}" class="staff-login-form" data-staff-login>
+                @csrf
+                <div class="staff-login-field">
+                    <label for="staff-login-email">{{ __('employee_login.email') }}</label>
+                    <input id="staff-login-email" type="email" name="email" placeholder="{{ __('employee_login.email_placeholder') }}" value="{{ old('email') }}"
+                        autocomplete="username" autocapitalize="none" spellcheck="false" required
+                        @error('email') aria-invalid="true" aria-describedby="staff-login-email-error" @enderror>
+                    @error('email')
+                        <p id="staff-login-email-error" class="staff-login-error" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+                <div class="staff-login-field">
+                    <label for="staff-login-password">{{ __('employee_login.password') }}</label>
+                    <div class="staff-login-password">
+                        <input id="staff-login-password" type="password" name="password" placeholder="{{ __('employee_login.password_placeholder') }}" autocomplete="current-password" required
+                            @error('password') aria-invalid="true" aria-describedby="staff-login-password-error" @enderror>
+                        <button type="button" class="staff-login-password-toggle" aria-controls="staff-login-password"
+                            data-show-password="{{ __('employee_login.show_password') }}"
+                            data-hide-password="{{ __('employee_login.hide_password') }}"
+                            aria-label="{{ __('employee_login.show_password') }}" hidden>
+                            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                                <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/>
+                                <circle cx="12" cy="12" r="2.5"/>
+                                <path d="m4 4 16 16" data-password-slash/>
+                            </svg>
+                        </button>
+                    </div>
+                    @error('password')
+                        <p id="staff-login-password-error" class="staff-login-error" role="alert">{{ $message }}</p>
+                    @enderror
+                </div>
+                <button type="submit" class="staff-login-submit">
+                    <span data-login-idle>{{ __('employee_login.title') }}</span>
+                    <span data-login-pending role="status" hidden>{{ __('employee_login.submitting') }}</span>
+                </button>
+            </form>
+        </section>
+        <div class="staff-login-illustration" aria-hidden="true">
+            <img src="{{ asset('staff-login-team.png') }}" alt="">
+        </div>
     </main>
 </body>
 </html>

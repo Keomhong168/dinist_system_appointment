@@ -25,6 +25,18 @@ class EmployeeAccountTest extends TestCase
         $this->get('/admin')->assertRedirect('/login');
     }
 
+    // Check both accidental entry points for every staff role.
+    #[TestWith(['super_admin'])]
+    #[TestWith(['dentist'])]
+    #[TestWith(['receptionist'])]
+    public function test_staff_return_to_admin_from_public_pages(string $role): void
+    {
+        $this->actingAs(User::factory()->create(['role' => $role]));
+        $this->get('/')->assertRedirect('/admin');
+        $this->get('/mini-app')->assertRedirect('/admin');
+        $this->get('/clinic/mini-app?lang=km')->assertRedirect('/admin');
+    }
+
     #[TestWith(['super_admin'])]
     #[TestWith(['dentist'])]
     #[TestWith(['receptionist'])]
@@ -44,6 +56,16 @@ class EmployeeAccountTest extends TestCase
     public function test_guest_employee_api_returns_401(): void
     {
         $this->getJson('/admin/employees')->assertUnauthorized();
+    }
+
+    public function test_staff_language_is_remembered_without_a_session(): void
+    {
+        $this->get('/login?lang=en')->assertPlainCookie('staff_language', 'en');
+        $this->flushSession();
+        $this->withUnencryptedCookie('staff_language', 'en')->get('/login')
+            ->assertSee('Loading…')->assertSee('flags_language/khmer.png')->assertSee('flags_language/uk.svg');
+        $this->get('/login?lang=km')->assertPlainCookie('staff_language', 'km')->assertSee('កំពុងផ្ទុក…');
+        $this->withUnencryptedCookie('staff_language', 'invalid')->get('/login')->assertSee('កំពុងផ្ទុក…');
     }
 
     #[TestWith(['en', 'Sign in'])]

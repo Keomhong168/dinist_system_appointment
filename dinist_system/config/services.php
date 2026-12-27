@@ -16,7 +16,7 @@ return [
 
     // Secrets stay server-side; send status comes only from Telegram responses.
     'telegram' => [
-        'react_mini_app' => env('TELEGRAM_REACT_MINI_APP', false),
+        'local_demo' => env('DINIST_LOCAL_DEMO', false),
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
         'reminder_hours' => (int) env('TELEGRAM_REMINDER_HOURS', 24),
     ],

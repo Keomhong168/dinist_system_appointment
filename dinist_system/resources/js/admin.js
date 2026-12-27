@@ -1,3 +1,4 @@
+import { welcomeSlides } from '../../telegram_mini_app_appointment/src/welcomeSlides.js';
 import { allPages, getSchema, groups, seedRecords } from './admin-data';
 import { translate } from './admin-i18n';
 import { employeePayload, employeeRecord, employeeRequest } from './admin-employees';
@@ -13,7 +14,7 @@ const resolvePage = id => employeePageAliases[id] || patientPageAliases[id] || i
 
 // Keep unconverted modules in memory; employee accounts use the authenticated API.
 const records = structuredClone(seedRecords);
-const state = { page: resolvePage(new URLSearchParams(location.search).get('page') || 'dashboard'), mode: 'list', editIndex: null, search: '', status: '', pageNumber: 1, perPage: 8, selected: new Set(), openGroup: 'Dashboard', collapsed: localStorage.getItem('school-sidebar-collapsed') === 'yes', language: localStorage.getItem('school-admin-language') === 'en' ? 'en' : 'km', languageOpen: false, mobileOpen: false, menuIndex: null, toast: '', dashboardFrom: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Phnom_Penh' }), dashboardTo: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Phnom_Penh' }) };
+const state = { page: resolvePage(new URLSearchParams(location.search).get('page') || 'welcome'), mode: 'list', editIndex: null, search: '', status: '', pageNumber: 1, perPage: 8, selected: new Set(), openGroup: 'Dashboard', collapsed: localStorage.getItem('school-sidebar-collapsed') === 'yes', language: document.documentElement.lang, languageOpen: false, mobileOpen: false, menuIndex: null, toast: '', dashboardFrom: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Phnom_Penh' }), dashboardTo: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Phnom_Penh' }) };
 const root = document.querySelector('#school-admin');
 let currentEmployee = JSON.parse(root.dataset?.user || 'null');
 let employeeLoading = false;
@@ -137,7 +138,7 @@ Object.assign(childIcons, {
 });
 const icon = (name, size = 20) => `<svg class="ui-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.list}</svg>`;
 const tr = value => translate(value, state.language);
-const page = () => allPages[state.page] || allPages.dashboard;
+const page = () => state.page === 'welcome' ? { group: '', label: 'Welcome' } : allPages[state.page] || allPages.dashboard;
 const title = () => tr(page().label);
 const rows = () => records[state.page] || [];
 const isFormPage = () => /^(add-|create-)/.test(state.page) || state.page.endsWith('-settings') || state.page === 'school-information';
@@ -180,9 +181,9 @@ function layout(content) {
   const current = page();
   const collapseLabel = state.collapsed ? (state.language === 'km' ? 'បង្ហាញរបារចំហៀង' : 'Show sidebar') : (state.language === 'km' ? 'លាក់របារចំហៀង' : 'Hide sidebar');
   root.innerHTML = `<div class="admin-shell lang-${state.language} ${state.collapsed ? 'is-collapsed' : ''} ${state.mobileOpen ? 'mobile-open' : ''}">
-    <header class="topbar"><div class="brand"><button class="top-icon menu-toggle" data-action="toggle-sidebar" aria-label="${esc(tr('Toggle sidebar'))}" data-tooltip="${esc(tr('Toggle sidebar'))}">${icon('menu')}</button><span class="brand-mark">${icon('tooth', 17)}</span><span class="brand-text">${esc(tr('Dinist system'))}</span></div><div class="top-actions"><span class="demo-pill">● ${esc(tr('Live clinic data'))}</span><button class="top-icon" data-go="dashboard" data-tooltip="${esc(tr('Dashboard'))}" aria-label="${esc(tr('Dashboard'))}">${icon('dashboard', 17)}</button><button class="top-icon" data-go="patients" data-tooltip="${esc(tr('Patients'))}" aria-label="${esc(tr('Patients'))}">${icon('students', 17)}</button><button class="top-icon" data-go="employees" data-tooltip="${esc(tr('Employees'))}" aria-label="${esc(tr('Employees'))}">${icon('staff', 17)}</button><button class="top-icon" data-go="notification-logs" data-tooltip="${esc(tr('Notification Logs'))}" aria-label="${esc(tr('Notification Logs'))}">${icon('announcements', 17)}</button><span class="top-divider"></span><div class="language-control"><button class="language-button" data-action="toggle-language" aria-label="${esc(tr('Language'))}" data-tooltip="${esc(tr('Language'))}" aria-expanded="${state.languageOpen}"><img src="/flags_language/${state.language === 'km' ? 'khmer.png' : 'us.png'}" alt=""><span>${state.language === 'km' ? 'ខ្មែរ' : 'English'}</span>${icon('chevron', 14)}</button><div class="language-menu ${state.languageOpen ? 'open' : ''}"><button data-language="km" lang="km"><img src="/flags_language/khmer.png" alt="">ខ្មែរ</button><button data-language="en" lang="en"><img src="/flags_language/us.png" alt="">English</button></div></div><button class="profile" data-tooltip="${esc(tr('Employee profile'))}" aria-label="${esc(tr('Employee profile'))}"><span class="avatar">${esc(currentEmployee?.name?.split(' ').map(word => word[0]).join('').slice(0, 2) || 'DA')}</span><span>${esc(currentEmployee?.name || tr('Clinic Admin'))}</span></button>${currentEmployee ? `<button class="top-icon" data-action="logout" title="${esc(tr('Sign out'))}" aria-label="${esc(tr('Sign out'))}">${icon('transfer', 18)}</button>` : ''}</div></header>
+    <header class="topbar"><div class="brand"><button class="top-icon menu-toggle" data-action="toggle-sidebar" aria-label="${esc(tr('Toggle sidebar'))}" data-tooltip="${esc(tr('Toggle sidebar'))}">${icon('menu')}</button><span class="brand-mark">${icon('tooth', 17)}</span><span class="brand-text">${esc(tr('Dinist system'))}</span></div><div class="top-actions"><span class="demo-pill">● ${esc(tr('Live clinic data'))}</span><button class="top-icon" data-go="dashboard" data-tooltip="${esc(tr('Dashboard'))}" aria-label="${esc(tr('Dashboard'))}">${icon('dashboard', 17)}</button><button class="top-icon" data-go="patients" data-tooltip="${esc(tr('Patients'))}" aria-label="${esc(tr('Patients'))}">${icon('students', 17)}</button><button class="top-icon" data-go="employees" data-tooltip="${esc(tr('Employees'))}" aria-label="${esc(tr('Employees'))}">${icon('staff', 17)}</button><button class="top-icon" data-go="notification-logs" data-tooltip="${esc(tr('Notification Logs'))}" aria-label="${esc(tr('Notification Logs'))}">${icon('announcements', 17)}</button><span class="top-divider"></span><div class="language-control"><button class="language-button" data-action="toggle-language" aria-label="${esc(tr('Language'))}" data-tooltip="${esc(tr('Language'))}" aria-expanded="${state.languageOpen}"><img src="/flags_language/${state.language === 'km' ? 'khmer.png' : 'uk.svg'}" alt=""><span>${state.language === 'km' ? 'ខ្មែរ' : 'English'}</span>${icon('chevron', 14)}</button><div class="language-menu ${state.languageOpen ? 'open' : ''}"><button data-language="km" lang="km"><img src="/flags_language/khmer.png" alt="">ខ្មែរ</button><button data-language="en" lang="en"><img src="/flags_language/uk.svg" alt="">English</button></div></div><button class="profile" data-tooltip="${esc(tr('Employee profile'))}" aria-label="${esc(tr('Employee profile'))}"><span class="avatar">${esc(currentEmployee?.name?.split(' ').map(word => word[0]).join('').slice(0, 2) || 'DA')}</span><span>${esc(currentEmployee?.name || tr('Clinic Admin'))}</span></button>${currentEmployee ? `<button class="top-icon" data-action="logout" title="${esc(tr('Sign out'))}" aria-label="${esc(tr('Sign out'))}">${icon('transfer', 18)}</button>` : ''}</div></header>
     <div class="mobile-scrim" data-action="close-sidebar"></div><aside class="sidebar" aria-label="Admin navigation"><div class="sidebar-scroll">${groups.map(group => `<div class="nav-group ${group.label === current.group ? 'group-active' : ''}"><button class="nav-parent" data-group="${esc(group.label)}" aria-controls="nav-${group.icon}" aria-expanded="${state.openGroup === group.label}" title="${esc(tr(group.label))}"><span class="nav-icon">${icon(group.icon)}</span><span class="nav-text">${esc(tr(group.label))}${group.label === 'Appointments' && business.pending > 0 ? ` <small class="page-badge">${business.pending}</small>` : ''}</span><span class="chevron">${icon('chevron', 16)}</span></button><div id="nav-${group.icon}" class="nav-children ${state.openGroup === group.label ? 'expanded' : ''}" aria-hidden="${state.openGroup !== group.label}"><div class="nav-children-inner">${group.items.map(([id, label]) => `<button class="nav-child ${id === state.page ? 'active' : ''}" data-go="${id}" title="${esc(tr(label))}" ${state.openGroup === group.label ? '' : 'tabindex="-1"'}><span class="child-icon">${icon(childIcons[id], 15)}</span><span>${esc(tr(label))}</span></button>`).join('')}</div></div></div>`).join('')}</div><button class="collapse-bottom" data-action="toggle-sidebar" aria-label="${collapseLabel}" title="${collapseLabel}"><span class="collapse-arrow">${icon('chevron', 24)}</span></button><div class="sidebar-resize-handle" data-sidebar-resize role="separator" tabindex="0" aria-orientation="vertical" aria-label="${esc(tr('Resize sidebar'))}" title="${esc(tr('Drag to resize sidebar'))}" aria-valuemin="220" aria-valuemax="420" aria-valuenow="242"></div></aside>
-    <main class="main"><div class="breadcrumb">${esc(tr('Dashboard'))} <span>›</span> ${esc(tr(current.group))} <span>›</span> <strong>${esc(tr(current.label))}</strong></div>${content}</main>${state.toast ? `<div class="toast" role="status">${esc(tr(state.toast))}</div>` : ''}</div>`;
+    <main class="main ${state.page === 'welcome' ? 'welcome-main' : ''}">${state.page === 'welcome' ? '' : `<div class="breadcrumb">${esc(tr('Dashboard'))} <span>›</span> ${esc(tr(current.group))} <span>›</span> <strong>${esc(tr(current.label))}</strong></div>`}${content}</main>${state.toast ? `<div class="toast" role="status">${esc(tr(state.toast))}</div>` : ''}</div>`;
   applySidebarWidth();
   // Keep browser branding synchronized with the selected interface language.
   document.title = `${tr('Dinist system')} — ${tr('Clinic Admin')}`;
@@ -351,7 +352,7 @@ async function loadClinic() {
 }
 
 function clinicPage() {
-  if (clinicLoading) return `<section class="card form-card">${esc(tr('Loading appointments...'))}</section>`;
+  if (clinicLoading) return business.pageLoading(state.page, 'Loading appointments...');
   if (clinicError) return `<section class="card form-card"><p role="alert">${esc(clinicError)}</p><button class="btn btn-outline" data-action="reload-clinic">${esc(tr('Try again'))}</button></section>`;
   const logs = state.page === 'notification-logs';
   const doctors = state.page === 'doctors';
@@ -523,6 +524,58 @@ function enhanceSearchableSelects() {
 }
 
 // Switch pages without creating extra backend routes or changing the welcome page.
+// Keep the current slide when staff change language or toggle the sidebar.
+let welcomeIndex = 0;
+let welcomeTimer;
+let paused = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function welcomeMarkup() {
+  const label = text => esc(tr(text));
+  return `<section class="clinic-welcome" aria-label="${label('Welcome')}">
+    ${welcomeSlides.map(([title, note, image], i) => `<article aria-hidden="${i !== welcomeIndex}" style="background-image:url('${image}')">
+      <div><h1>${label(title)}</h1><p>${label(note)}</p></div>
+    </article>`).join('')}
+    <div class="welcome-controls">
+      <button data-slide="prev" aria-label="${label('Previous slide')}">‹</button>
+      ${welcomeSlides.map(([title], i) => `<button class="welcome-dot" data-slide="${i}" aria-label="${label(title)}" aria-current="${i === welcomeIndex}"></button>`).join('')}
+      <button data-slide="next" aria-label="${label('Next slide')}">›</button>
+      <button data-slide="toggle"></button>
+    </div>
+  </section>`;
+}
+
+function mountWelcome() {
+  const panel = root.querySelector('.clinic-welcome');
+  const toggle = panel.querySelector('[data-slide="toggle"]');
+  function show(index) {
+    welcomeIndex = (index + welcomeSlides.length) % welcomeSlides.length;
+    panel.querySelectorAll('article').forEach((item, i) => item.setAttribute('aria-hidden', i !== welcomeIndex));
+    panel.querySelectorAll('.welcome-dot').forEach((dot, i) => dot.setAttribute('aria-current', i === welcomeIndex));
+  }
+  function schedule() {
+    clearInterval(welcomeTimer);
+    toggle.textContent = paused ? '▷' : 'Ⅱ';
+    toggle.setAttribute('aria-label', tr(paused ? 'Play slideshow' : 'Pause slideshow'));
+    if (!paused) welcomeTimer = setInterval(() => {
+      if (!document.hidden && !panel.querySelector('.welcome-controls:hover')) show(welcomeIndex + 1);
+    }, 7000);
+  }
+  panel.addEventListener('click', event => {
+    const action = event.target.closest('[data-slide]')?.dataset.slide;
+    if (!action) return;
+    if (action === 'toggle') paused = !paused;
+    else show(action === 'prev' ? welcomeIndex - 1 : action === 'next' ? welcomeIndex + 1 : Number(action));
+    schedule();
+  });
+  panel.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    show(welcomeIndex + (event.key === 'ArrowLeft' ? -1 : 1));
+    schedule();
+  });
+  schedule();
+}
+
 function navigate(id) {
   if (business.busy) return;
   business.page = '';
@@ -537,6 +590,17 @@ function navigate(id) {
 }
 
 function render() {
+  // Only the bare admin URL opens the slideshow. Explicit modules keep their routes.
+  clearInterval(welcomeTimer);
+  if (state.page === 'welcome') {
+    business.page = '';
+    enhancedSelects.forEach(select => select.destroy());
+    enhancedSelects = [];
+    if (!welcomeSlides.length) { navigate('dashboard'); return; }
+    layout(welcomeMarkup());
+    mountWelcome();
+    return;
+  }
   if (!allPages[state.page]) state.page = 'dashboard';
   // Route completed clinic modules through persisted forms without changing the shared shell.
   if (business.handles(state.page)) {
@@ -550,7 +614,7 @@ function render() {
   syncPatientPhotoContext();
   enhancedSelects.forEach(select => select.destroy());
   enhancedSelects = [];
-  layout(isEmployeePage() && employeeLoading ? `<section class="card form-card">${esc(tr('Loading accounts...'))}</section>` : isEmployeePage() && employeeLoadError ? `<section class="card form-card"><p>${esc(tr(employeeLoadError))}</p><button class="btn btn-outline" data-action="reload-employees">${esc(tr('Try again'))}</button></section>` : ['dashboard', 'today-summary'].includes(state.page) ? (clinicError ? `<section class="card form-card"><p role="alert">${esc(clinicError)}</p><button class="btn btn-outline" data-action="reload-clinic">${esc(tr('Try again'))}</button></section>` : dashboard()) : state.mode !== 'list' || isFormPage() ? formPage() : isClinicLivePage() ? clinicPage() : listPage());
+  layout(isEmployeePage() && employeeLoading ? business.pageLoading(state.page, 'Loading accounts...') : isEmployeePage() && employeeLoadError ? `<section class="card form-card"><p>${esc(tr(employeeLoadError))}</p><button class="btn btn-outline" data-action="reload-employees">${esc(tr('Try again'))}</button></section>` : ['dashboard', 'today-summary'].includes(state.page) ? (clinicError ? `<section class="card form-card"><p role="alert">${esc(clinicError)}</p><button class="btn btn-outline" data-action="reload-clinic">${esc(tr('Try again'))}</button></section>` : dashboard()) : state.mode !== 'list' || isFormPage() ? formPage() : isClinicLivePage() ? clinicPage() : listPage());
   const all = root.querySelector('#select-all');
   if (all) all.indeterminate = all.dataset.indeterminate === 'true';
   enhanceSearchableSelects();
@@ -642,7 +706,14 @@ async function logoutEmployee() {
 // Wire page controls, row actions, and the demo form with scoped event handlers.
 root.addEventListener('click', event => {
   const language = event.target.closest('[data-language]');
-  if (language) { state.language = language.dataset.language; state.languageOpen = false; localStorage.setItem('school-admin-language', state.language); render(); return; }
+  // Share the last staff language with the next server-rendered login.
+  if (language) {
+    state.language = language.dataset.language;
+    state.languageOpen = false;
+    document.cookie = `staff_language=${state.language}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
+    render();
+    return;
+  }
   // Keep Overview shortcuts in preview mode until clinic modules are implemented.
   // Route overview shortcuts to their dental modules.
   const preview = event.target.closest('[data-dashboard-preview]');
@@ -749,7 +820,7 @@ root.addEventListener('error', event => {
 }, true);
 
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { state.menuIndex = null; state.mobileOpen = false; state.languageOpen = false; render(); } });
-window.addEventListener('popstate', () => { state.page = resolvePage(new URLSearchParams(location.search).get('page') || 'dashboard'); state.mode = 'list'; state.openGroup = page().group; render(); });
+window.addEventListener('popstate', () => { state.page = resolvePage(new URLSearchParams(location.search).get('page') || 'welcome'); state.mode = 'list'; state.openGroup = page().group; render(); });
 
 // Keep staff screens intact while sharing the existing shell with persisted clinic modules.
 const business = new AdminClinic({root, request: (method, path, body) => employeeRequest(method, path, root.dataset.csrf, body), render, navigate, translate: tr, escape: esc, icon, language: () => state.language});

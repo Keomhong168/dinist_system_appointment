@@ -8,6 +8,8 @@ import en from './en.json'
 const preference = 'dinist-patient-language'
 
 function preferredLanguage() {
+  const requested = new URLSearchParams(location.search).get('lang')
+  if (['en', 'km'].includes(requested)) return requested
   try {
     return localStorage.getItem(preference) === 'en' ? 'en' : 'km'
   } catch {

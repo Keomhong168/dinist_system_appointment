@@ -293,6 +293,12 @@ class ClinicBusinessTest extends TestCase
             ->assertJsonPath('data.0.start_time', '09:30');
 
         $this->postJson("/admin/appointments/$appointment/decision", ['decision' => 'approve'])->assertOk();
+        $this->getJson('/clinic/telegram/appointments?calendar=1&date='.$slot['appointment_date'], $telegram)
+            ->assertOk()->assertJsonPath('data.0.id', $appointment)
+            ->assertJsonPath('dates.0', $slot['appointment_date']);
+        $this->getJson('/clinic/telegram/appointments?date=invalid', $telegram)->assertUnprocessable();
+        $this->getJson('/clinic/telegram/appointments?upcoming=1', $telegram)
+            ->assertOk()->assertJsonPath('data.0.id', $appointment);
         $this->getJson('/clinic/telegram/appointments', $telegram)->assertOk()->assertJsonPath('data.0.status', 'confirmed');
         $this->artisan('clinic:notifications')->assertSuccessful();
         $this->assertDatabaseHas('clinic_notification_logs', ['appointment_id' => $appointment, 'event' => 'approved', 'status' => 'sent']);
@@ -348,7 +354,21 @@ class ClinicBusinessTest extends TestCase
 
     public function test_patient_mini_app_is_served_inside_this_project(): void
     {
-        $this->get('/clinic/mini-app')->assertOk()->assertSee('clinic-patient-app', false)->assertSee('telegram.org/js/telegram-web-app.js');
+        $this->get('/clinic/mini-app?lang=en')->assertRedirect('/mini-app?lang=en');
+        $response = $this->get('/mini-app')->assertOk();
+        $this->assertSame(public_path('mini-app/index.html'), $response->getFile()->getPathname());
+        $html = $response->getFile()->getContent();
+        $this->assertStringContainsString('id="root"', $html);
+        $this->assertStringContainsString('/mini-app/assets/', $html);
+        $this->assertStringContainsString('telegram.org/js/telegram-web-app.js', $html);
+    }
+
+    public function test_local_preview_is_unavailable_outside_local_environment(): void
+    {
+        config(['services.telegram.local_demo' => true]);
+        $this->getJson('/clinic/mini-app/settings')->assertOk()->assertJsonMissingPath('demoToken');
+        $this->postJson('/clinic/demo/activate', ['code' => '123456'])->assertNotFound();
+        $this->getJson('/clinic/demo/profile')->assertNotFound();
     }
 
     public function test_failed_delivery_history_survives_a_successful_manual_retry(): void
