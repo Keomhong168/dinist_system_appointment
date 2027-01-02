@@ -1,4 +1,18 @@
-# Local development with Docker
+# Dinist local development
+
+## Mac demo
+
+Double-click Start-Clinic.command in the repository root. Keep Terminal open.
+Use [staff login](http://dinist.localhost:8017/login) and [patient UI](http://dinist.localhost:8017/mini-app) in Chrome.
+The launcher uses compiled assets and private SQLite storage. Patient demo activation requires Docker.
+After frontend edits, run `npm run build` and `npm --prefix telegram_mini_app_appointment run build` in dinist_system.
+Stop with Control+C. The launcher preserves demo data across restarts.
+
+## Docker development
+
+Use dinist-docker.localhost on port 8018, Vite on 5217, React on 5218 and MySQL on 3317.
+Use the named addresses to isolate cookies. No hosts file changes are needed in Chrome.
+
 
 ## 1. First setup after cloning
 
@@ -67,8 +81,8 @@ The first start installs the Node dependencies for both dev servers. To check wh
 docker compose -f docker/compose.yaml logs -f vite react
 ```
 
-- [Laravel staff admin](http://localhost:8000/admin) reloads after Blade changes and updates CSS and JavaScript through Vite.
-- [React Mini App preview](http://localhost:5174/) updates after React edits. It proxies the same Laravel patient APIs as the built app.
+- [Laravel staff admin](http://dinist-docker.localhost:8018/admin) reloads after Blade changes and updates CSS and JavaScript through Vite.
+- [React Mini App preview](http://dinist-docker.localhost:5218/) updates after React edits. It proxies the same Laravel patient APIs as the built app.
 
 Save edits and leave the containers running while you work. When you finish, stop the stack:
 
@@ -84,12 +98,12 @@ Use `stop` for normal shutdown. The `down -v` command deletes the local database
 
 From the repository root, run `docker compose -f docker/compose.yaml up -d`.
 Build the patient UI before the first visit and after edits with `npm --prefix dinist_system/telegram_mini_app_appointment run build`.
-Open [the patient page](http://localhost:8000/mini-app) in a browser.
+Open [the patient page](http://dinist-docker.localhost:8018/mini-app) in a browser.
 Enter **123456**. The code is reusable after restarts.
 Use fictional data only. Everyone using this local demo shares one test patient.
 Demo bookings persist in the `patient_demo` SQLite volume and do not appear in the MySQL staff dashboard.
 
-This works with the React Mini App in Laravel's local environment on localhost or 127.0.0.1.
+This works with the React Mini App in Laravel's local environment on dinist-docker.localhost.
 Telegram launches with signed data still use the regular API. To disable the demo, run
 `DINIST_LOCAL_DEMO=false docker compose -f docker/compose.yaml up -d app`.
 Keep the flag disabled when sharing the app through a tunnel.

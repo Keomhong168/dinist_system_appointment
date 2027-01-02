@@ -23,9 +23,9 @@ class EmployeeResource extends JsonResource
         }
         $overrides = $request->attributes->get('clinic_staff_permissions')->get($this->id, collect())->keyBy('module');
         $rules = $rules->map(fn ($rule) => $overrides->get($rule->module, $rule));
-        $full = $this->role === EmployeeRole::SuperAdmin || ($rules->count() === 8 && $rules->every(fn ($row) => $row->can_read && $row->can_write));
+        $full = $this->role === EmployeeRole::SuperAdmin || ($rules->count() === 9 && $rules->every(fn ($row) => $row->can_read && $row->can_write));
         $permissions = $full ? ['*'] : $rules->flatMap(fn ($row) => array_merge($row->can_read ? [$row->module.':read'] : [], $row->can_write ? [$row->module.':write'] : []))->values()->all();
 
-        return ['id' => $this->id, 'employee_id' => sprintf('EMP-%03d', $this->id), 'name' => $this->name, 'khmer_name' => $this->khmer_name, 'email' => $this->email, 'phone' => $this->phone, 'joined_at' => $this->joined_at?->toDateString(), 'role' => $this->role->value, 'role_label' => $this->role->label(), 'status' => $this->status, 'permissions' => $permissions];
+        return ['id' => $this->id, 'employee_id' => sprintf('EMP-%03d', $this->id), 'name' => $this->name, 'khmer_name' => $this->khmer_name, 'email' => $this->email, 'specialization' => $this->specialization, 'phone' => $this->phone, 'joined_at' => $this->joined_at?->toDateString(), 'role' => $this->role->value, 'role_label' => $this->role->label(), 'status' => $this->status, 'permissions' => $permissions];
     }
 }

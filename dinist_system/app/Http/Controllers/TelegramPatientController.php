@@ -14,6 +14,7 @@ use App\TelegramIdentity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
 class TelegramPatientController extends Controller
@@ -22,6 +23,7 @@ class TelegramPatientController extends Controller
     public function activate(Request $request, TelegramIdentity $identity): JsonResponse
     {
         $telegram = $identity->user($request);
+        abort_unless(RateLimiter::attempt('activation-user:'.$telegram, 5, fn () => true, 60), 429);
         $data = $request->validate(['code' => ['required', 'regex:/^[0-9]{6}$/']]);
         $patient = DB::transaction(function () use ($telegram, $data): object {
             DB::table('clinic_settings')->where('section', 'booking-rules')->lockForUpdate()->first();

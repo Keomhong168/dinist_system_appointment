@@ -1,5 +1,62 @@
 # Project status
 
+## 2027-01-02 — ADM-01 through ADM-16
+
+The master plan dated 2027-01-02 supersedes the earlier 14-phase discussion. Dashboard work is ADM-15. The user approved the remaining ADM phases together. See ADMIN_ROADMAP.md, ADMIN_CHECKLIST.md, ADMIN_WORKFLOW.md, ADMIN_ROUTES.md and ADMIN_UI_GUIDELINES.md.
+
+### Implemented
+
+- ADM-01 to ADM-03. Audited existing routes and permissions, filtered staff navigation, scoped dentist queries and removed the unused school sample dataset and duplicate appointment interface. Kept the Blade and vanilla JavaScript shell.
+- ADM-04 to ADM-07. Extended clinic settings, staff specialties, services, eligibility lists and closure scheduling. The patient and staff availability calculations use the same schedule restrictions.
+- ADM-08 to ADM-11. Patient-linked navigation, arrival, no-show, treatment start, clinical notes, follow-up, invoice items, balances, payment shortcuts and print layouts.
+- ADM-12 to ADM-15. Retained the stock ledger and scheduled outbox. Added Khmer template overrides, verified Telegram user throttling, report permissions, six reports, CSV and print controls, daily totals and recent visits.
+
+### Verification and rollout
+
+- ADM-16. PHP 8.5.2 and Node 24.13.0. 118 PHP tests, 873 assertions, 23 JavaScript tests. Both builds, React lint, admin browser-global lint and git diff checks passed. Two new migrations were applied, rolled back and reapplied on disposable SQLite. The demo seeder ran twice. Direct Laravel checks returned 200 for 35 admin requests and four each for receptionist and dentist.
+- No packages or environment variable changes required. The local demo SQLite database was backed up before migration. Fresh installs and the uncustomized three-account Mac demo get limited initial roles. Existing clinic grants are preserved. Review those grants before rollout. Financial reports require finance and financial-reports read access. Cost summaries also require inventory access.
+- Other databases require a backup and `php artisan migrate --no-interaction` from dinist_system. New migrations are 2027_01_02_000002_extend_clinic_workflows.php and 2027_01_02_000003_add_invoice_charges.php. Earlier check-in migration 000001 is also required. Rollback removes added fields and data. Restore the backup to recover them.
+- Start-Clinic.command launches the isolated Mac demo. Open http://dinist.localhost:8017/login. Verify each role at desktop, tablet and mobile widths in both languages. Register a patient, book and approve a visit, check in, start, complete, add charges, collect two partial payments and print. Compare balances with reports and verify reversal. Check the disabled and empty states, keyboard navigation and CSV contents.
+- Docker socket access and local listening are blocked in the execution workspace. MySQL concurrency, real Telegram delivery, responsive and accessibility checks, print output and interactive translations remain open. The Telegram tests simulate delivery. No production deployment.
+- Reproduce from dinist_system with `APP_ENV=testing DB_CONNECTION=sqlite DB_DATABASE=:memory: DB_URL='' php vendor/bin/phpunit`, `node --test tests/Unit/*.mjs`, `npm run build`, `npm --prefix telegram_mini_app_appointment run lint` and `npm --prefix telegram_mini_app_appointment run build`.
+
+### Changed areas
+
+- Database migrations 000002 and 000003, ClinicCatalog, ClinicOperations, ClinicSettings, AppointmentWorkflow, PatientPortal, TelegramDelivery and SendAppointmentReminders.
+- ClinicAccess, employee model, request and resource, session, employee, appointment, clinic and Telegram controllers, routes/web.php and lang/{km,en}/workflow.php.
+- resources/views/admin.blade.php, resources/js/admin.js, admin-clinic.js, admin-data.js, admin-employees.js, admin-i18n.js and resources/css/admin.css.
+- ClinicComplete.postman_collection.json, AppointmentWorkflowTest, ClinicBusinessTest, ClinicPostmanTest, EmployeeAccountTest and AdminClinic.test.mjs. The Postman check-in step requires the scheduled date. The automated collection test moves the clock forward.
+
+### Historical notes
+
+
+## 2027-01-02 — Admin dashboard phase 01
+
+### Done
+
+The dashboard shows today's schedule, pending bookings and change requests, appointment search, separate pagination, daily activity and posted payments, and low stock. Finance totals require finance read access. Dentist dashboard queries and check-in are limited to assigned visits. Existing permissions remain in place.
+
+Check-in sets checked_in_at once for a confirmed visit today with no pending change. It keeps the slot reserved and blocks subsequent change requests. Completion still uses the existing workflow.
+
+Changed files under dinist_system/
+
+- app/ClinicOperations.php, app/AppointmentWorkflow.php, app/Http/Controllers/AppointmentController.php, routes/web.php
+- database/migrations/2027_01_02_000001_add_check_in_to_clinic_appointments.php
+- resources/js/admin-clinic.js, resources/js/admin-i18n.js, resources/css/admin.css
+- lang/en/dashboard.php, lang/km/dashboard.php
+- tests/Feature/ClinicBusinessTest.php, tests/Unit/AdminClinic.test.mjs
+
+No installation or environment changes. Both builds passed. From dinist_system run `php vendor/bin/phpunit` (114 tests, 804 assertions), `node --test tests/Unit/*.mjs` (18 tests), `npm run build` and `npm --prefix telegram_mini_app_appointment run build`.
+
+### In progress
+
+Docker socket access was denied. Only isolated SQLite has been tested. On the intended local database run `php artisan migrate --no-interaction` before opening the dashboard. Verify the Khmer and English layouts at phone and desktop sizes, search, approve a booking for today, record arrival once, then complete it. Disable finance read for a test account and verify that both payment metrics disappear. Live Telegram verification remains open.
+
+### Next
+
+Review authentication and permissions, including the default grants for dentists and receptionists, staff overrides, appointment actions and patient API field exposure. Await approval before changing access defaults.
+
+
 ## Milestone 1 — implemented, awaiting live Telegram verification
 
 ### Done

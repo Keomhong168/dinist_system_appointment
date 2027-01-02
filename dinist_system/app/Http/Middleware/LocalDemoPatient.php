@@ -13,7 +13,7 @@ class LocalDemoPatient
     {
         return app()->environment('local')
             && config('services.telegram.local_demo')
-            && in_array($request->getHost(), ['localhost', '127.0.0.1'], true)
+            && in_array($request->getHost(), ['localhost', '127.0.0.1', 'dinist-docker.localhost'], true)
             && is_file('/demo/patient.sqlite');
     }
 

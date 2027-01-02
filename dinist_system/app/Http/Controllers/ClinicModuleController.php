@@ -21,7 +21,7 @@ class ClinicModuleController extends Controller
     public function bootstrap(ClinicCatalog $catalog, ClinicOperations $operations, ClinicSettings $settings): JsonResponse
     {
         $permissions = [];
-        foreach (['dashboard', 'appointments', 'patients', 'staff', 'services', 'finance', 'inventory', 'settings'] as $group) {
+        foreach (['dashboard', 'appointments', 'patients', 'staff', 'services', 'finance', 'inventory', 'settings', 'financial-reports'] as $group) {
             $permissions[$group] = ['read' => $settings->allowed($group), 'write' => $settings->allowed($group, true)];
         }
         $lookups = $operations->lookups();
@@ -31,7 +31,7 @@ class ClinicModuleController extends Controller
             }
         }
 
-        return response()->json(['modules' => $catalog->metadata(), 'lookups' => $lookups, 'permissions' => $permissions, 'pending_count' => $permissions['appointments']['read'] ? DB::table('clinic_appointments')->where('status', 'pending')->count() : 0, 'super_admin' => auth()->user()->role === EmployeeRole::SuperAdmin, 'timezone' => $settings->timezone(), 'today' => $settings->now()->toDateString()]);
+        return response()->json(['modules' => $catalog->metadata(), 'lookups' => $lookups, 'permissions' => $permissions, 'role' => auth()->user()->role->value, 'clinic_time' => $settings->now()->format('H:i'), 'dentist_id' => $settings->dentistId(), 'pending_count' => $permissions['appointments']['read'] ? DB::table('clinic_appointments')->when($settings->dentistId(), fn ($q, $id) => $q->where('doctor_id', $id))->where('status', 'pending')->count() : 0, 'super_admin' => auth()->user()->role === EmployeeRole::SuperAdmin, 'timezone' => $settings->timezone(), 'today' => $settings->now()->toDateString()]);
     }
 
     public function index(Request $request, string $module, ClinicOperations $operations): JsonResponse

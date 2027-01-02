@@ -17,7 +17,7 @@ class AppointmentWorkflowTest extends TestCase
     // Keep external delivery fake while exercising the real appointment routes.
     private function book(array $overrides = []): int
     {
-        $doctor = User::factory()->create(['role' => 'dentist']);
+        $doctor = isset($overrides['doctor_id']) ? User::findOrFail($overrides['doctor_id']) : User::factory()->create(['role' => 'dentist']);
         $this->actingAs($doctor);
         $result = $this->postJson('/admin/appointments', array_replace([
             'patient_name' => 'Test Patient', 'doctor_id' => $doctor->id, 'service' => 'Dental cleaning',

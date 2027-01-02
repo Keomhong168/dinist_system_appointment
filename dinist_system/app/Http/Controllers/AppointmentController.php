@@ -6,6 +6,8 @@ use App\AppointmentWorkflow;
 use App\ClinicSettings;
 use App\Http\Requests\AppointmentChangeRequest;
 use App\Http\Requests\AppointmentRequest;
+use App\Http\Requests\PatientSlotRequest;
+use App\PatientPortal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +20,12 @@ class AppointmentController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = DB::table('clinic_appointments as a')->join('users as u', 'u.id', '=', 'a.doctor_id')->select('a.*', 'u.name as doctor_name');
+        if ($doctor = app(ClinicSettings::class)->dentistId()) {
+            $query->where('a.doctor_id', $doctor);
+        }
+        if ($request->filled('patient_id')) {
+            $query->where('a.patient_id', $request->integer('patient_id'));
+        }
         if ($status = $request->query('status')) {
             $query->where('a.status', $status);
         }
@@ -95,15 +103,46 @@ class AppointmentController extends Controller
         return response()->json(['data' => DB::table('clinic_appointments')->find($appointment)]);
     }
 
-    // Completing a visit creates a treatment record and a priced invoice once.
+    public function availability(PatientSlotRequest $request, PatientPortal $portal): JsonResponse
+    {
+        $slot = $request->validated();
+        if (isset($slot['appointment_id'])) {
+            abort_unless(DB::table('clinic_appointments')->where('id', $slot['appointment_id'])->where('doctor_id', $slot['doctor_id'])->where('service_id', $slot['service_id'])->where('status', 'confirmed')->whereNull('checked_in_at')->exists(), 404);
+        }
+
+        return response()->json(['data' => $portal->availability($slot)]);
+    }
+
+    public function start(int $appointment, AppointmentWorkflow $workflow): JsonResponse
+    {
+        $workflow->progress($appointment, true);
+
+        return response()->json(['success' => true]);
+    }
+
+    public function noShow(int $appointment, AppointmentWorkflow $workflow): JsonResponse
+    {
+        $workflow->progress($appointment, false);
+
+        return response()->json(['success' => true]);
+    }
+
+    public function checkIn(Request $request, int $appointment, AppointmentWorkflow $workflow): JsonResponse
+    {
+        $workflow->checkIn($appointment, $request->user());
+
+        return response()->json(['success' => true]);
+    }
+
     public function complete(Request $request, int $appointment): JsonResponse
     {
-        $data = $request->validate(['notes' => ['nullable', 'string', 'max:10000']]);
+        $text = ['nullable', 'string', 'max:10000'];
+        $data = $request->validate(['notes' => $text, 'examination' => $text, 'diagnosis' => $text, 'performed' => $text, 'follow_up' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:'.app(ClinicSettings::class)->now()->toDateString()]]);
         DB::transaction(function () use ($appointment, $data): void {
             DB::table('clinic_settings')->where('section', 'booking-rules')->lockForUpdate()->first();
             $row = DB::table('clinic_appointments')->where('id', $appointment)->lockForUpdate()->first();
             abort_unless($row, 404);
-            abort_unless($row->status === 'confirmed' && ! $row->request_type, 409, 'Only a confirmed appointment without an open change request can be completed.');
+            abort_unless($row->status === 'confirmed' && $row->checked_in_at && $row->started_at && ! $row->request_type, 409, __('workflow.visit'));
             if (! $row->patient_id || ! $row->service_id) {
                 throw ValidationException::withMessages(['appointment' => 'Link a patient and service before completing this legacy appointment.']);
             }
@@ -111,10 +150,10 @@ class AppointmentController extends Controller
             $today = app(ClinicSettings::class)->now()->toDateString();
             $values = ['patient_id' => $row->patient_id, 'doctor_id' => $row->doctor_id, 'service_id' => $row->service_id, 'appointment_id' => $row->id, 'created_at' => now(), 'updated_at' => now()];
             if (! DB::table('clinic_treatments')->where('appointment_id', $row->id)->exists()) {
-                DB::table('clinic_treatments')->insert([...$values, 'notes' => $data['notes'] ?? null, 'performed_on' => $today, 'status' => 'active']);
+                DB::table('clinic_treatments')->insert([...$values, ...$data, 'performed_on' => $today, 'status' => 'active']);
             }
             if (! DB::table('clinic_invoices')->where('appointment_id', $row->id)->exists()) {
-                DB::table('clinic_invoices')->insert([...$values, 'description' => $service->name, 'amount_cents' => $service->price_cents, 'discount_cents' => 0, 'commission_bps' => $service->commission_bps, 'issued_on' => $today, 'due_on' => $today, 'status' => 'active', 'currency' => 'USD']);
+                DB::table('clinic_invoices')->insert([...$values, 'description' => $service->name, 'unit_price_cents' => $service->price_cents, 'amount_cents' => $service->price_cents, 'discount_cents' => 0, 'commission_bps' => $service->commission_bps, 'issued_on' => $today, 'due_on' => $today, 'status' => 'active', 'currency' => 'USD']);
             }
             DB::table('clinic_appointments')->where('id', $row->id)->update(['status' => 'completed', 'revision' => $row->revision + 1, 'updated_at' => now()]);
         }, 3);

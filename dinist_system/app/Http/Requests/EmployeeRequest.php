@@ -8,7 +8,7 @@ use Illuminate\Validation\Rule;
 
 class EmployeeRequest extends FormRequest
 {
-    // All active roles have equal access during development.
+    // ClinicAccess checks the staff grant before form validation.
     public function authorize(): bool
     {
         return $this->user()?->status === 'active';
@@ -20,6 +20,7 @@ class EmployeeRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'khmer_name' => ['nullable', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($this->route('employee'))],
+            'specialization' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:30'],
             'joined_at' => ['nullable', 'date'],
             'role' => ['required', Rule::enum(EmployeeRole::class)],

@@ -85,6 +85,9 @@ class PatientPortal
 
     public function availability(array $slot): array
     {
+        if (! $this->workflow->eligible($slot['service_id'], $slot['doctor_id'])) {
+            return [];
+        }
         $duration = $this->duration($slot);
         $day = CarbonImmutable::parse($slot['appointment_date'], $this->settings->timezone())->startOfDay();
         $now = $this->settings->now();
@@ -97,6 +100,7 @@ class PatientPortal
             : collect([(object) ['start_time' => '00:00', 'end_time' => '23:59']]);
         $busy = $this->occupied($slot)->when(isset($slot['appointment_id']), fn (Builder $query) => $query->where('id', '!=', $slot['appointment_id']))->get(['start_time', 'end_time']);
 
+        $busy = $busy->concat($this->workflow->closures($slot['doctor_id'], $slot['appointment_date'])->get(['start_time', 'end_time']));
         $slots = [];
         foreach ($shifts as $shift) {
             $start = CarbonImmutable::parse($slot['appointment_date'].' '.$shift->start_time, $this->settings->timezone());

@@ -67,7 +67,9 @@ test('a delayed result from an earlier page cannot overwrite the latest page',as
 
 test('patients with read-only access cannot see edit or archive controls',()=>{
   const app=ui(async()=>({}));app.meta=metadata();app.meta.permissions.patients.write=false;app.page='patients';app.module='patients';
-  assert.equal(app.actions({id:1,status:'active'}),'');
+  const actions=app.actions({id:1,status:'active'});
+  assert.match(actions,/data-business="view"/);
+  assert.doesNotMatch(actions,/data-business="(edit|archive|restore|unlink)"/);
 });
 
 test('row actions use icons with accessible translated names and no visible words',()=>{
@@ -103,4 +105,139 @@ test('admin modules share the page skeleton', () => {
     assert.match(html, /role="status"/);
     assert.match(html, page === 'today-summary' ? /stat-grid/ : /loading-rows/);
   }
+});
+
+test('registration uses the clinic date and keeps Khmer full name and registration date off the form', async()=>{
+  let payload;
+  const app=ui(async(method,path,body)=>{
+    if(method==='POST') {payload=body;return {data:{...body,id:42}};}
+    return path.endsWith('/bootstrap')?metadata():{data:[]};
+  });
+  app.page=app.module='patients';
+  app.meta=metadata();
+  app.meta.modules.patients.fields.push(
+    {key:'gender',label:'Gender',type:'select',options:['Male','Female','Other'],required:true},
+    {key:'phone',type:'tel',required:true},
+    {key:'date_of_birth',type:'date'},
+    {key:'khmer_name',type:'text'},
+    {key:'registered_on',type:'date',required:true},
+    {key:'status',type:'select',options:['active','inactive'],required:true}
+  );
+  await app.click(click({business:'create'}));
+  const html=app.html('patients');
+  assert.match(html,/Fields marked \* are required/);
+  assert.doesNotMatch(html,/Clinic database|form-side/);
+  assert.match(html,/class="patient-registration"/);
+  assert.match(html,/name="gender"[^>]*required/);
+  assert.match(html,/business-photo/);
+  assert.doesNotMatch(html,/name="(registered_on|khmer_name)"/);
+  assert.match(html,/name="status"/);
+  assert.doesNotMatch(html,/value="Male" selected|<details/);
+  assert.match(html,/<select name="gender"/);
+  assert.equal(html.match(/data-business="back"/g)?.length,2);
+  assert.match(html,/name="date_of_birth"[^>]*value=""/);
+  assert.equal(app.patientAge('2000-10-25'),'25');
+  assert.equal(app.patientAge('2000-10-24'),'26');
+  Object.assign(app.draft,{first_name:'Dara',last_name:'Sok',phone:'012345678',gender:'Male',registered_on:'2026-10-23',status:'inactive'});
+  await app.submit(submit());
+  assert.equal(payload.registered_on,'2026-10-24');
+  assert.equal('khmer_name' in payload,false);
+  assert.equal(payload.status,'inactive');
+  assert.equal(payload.check_duplicate,true);
+  assert.match(app.html('patients'),/Patient registered\./);
+  for(const [business,page] of [['book','appointments'],['code','access-codes']]) {
+    app.navigate=target=>{assert.equal(target,page);app.page=app.module=target;};
+    app.page=app.module='patients';
+    await app.click(click({business,id:'42'}));
+    await app.load();
+    assert.equal(app.mode,'create');
+    assert.equal(app.draft.patient_id,'42');
+  }
+});
+
+test('declining a possible duplicate preserves the draft without submitting again',async t=>{
+  let posts=0;
+  const app=ui(async()=>{posts++;throw {errors:{matching_patients:['PAT-002']}};});
+  app.page=app.module='patients';
+  app.meta=metadata();
+  app.mode='create';
+  app.draft={first_name:'Dara'};
+  const original=globalThis.confirm;
+  t.after(()=>{if(original) globalThis.confirm=original; else delete globalThis.confirm;});
+  globalThis.confirm=message=>{assert.match(message,/PAT-002/);return false;};
+  await app.submit(submit());
+  assert.equal(posts,1);
+  assert.equal(app.draft.first_name,'Dara');
+  assert.equal(app.mode,'create');
+  assert.equal(app.error,'');
+});
+
+test('dashboard escapes patient names and limits arrival controls to writable visits', async () => {
+  const app = ui(async (_,path) => path.endsWith('/bootstrap') ? metadata() : {data:{
+    schedule:[{id:7,patient_name:'<script>',start_time:'08:30',status:'confirmed'}],requests:[],pending:0
+  }});
+  app.page = app.module = 'dashboard';
+  await app.load();
+  const html = app.html('dashboard');
+  assert.match(html,/&lt;script&gt;/);
+  assert.match(html,/data-business="check-in"/);
+  assert.doesNotMatch(html,/Payments per day|Payments in range/);
+  app.meta.permissions.appointments.write = false;
+  assert.doesNotMatch(app.html('dashboard'),/data-business="check-in"/);
+});
+
+test('arrival removes changes and treatment follows staff permissions',()=>{
+  const app=ui(async()=>({}));app.meta=metadata();app.page=app.module='appointments';
+  const row={id:42,status:'confirmed',checked_in_at:'2026-10-24 09:00:00'};
+  assert.doesNotMatch(app.actions(row),/data-business="(reschedule|cancellation|complete)"/);
+  assert.match(app.actions(row),/data-business="start"/);
+  row.started_at='2026-10-24 09:03:00';
+  assert.match(app.actions(row),/data-business="complete"/);
+  app.meta.role='receptionist';
+  assert.doesNotMatch(app.actions(row),/data-business="complete"/);
+});
+test('available slot sets the server-calculated end time',async()=>{
+  const app=ui(async()=>({data:[{start_time:'11:00',end_time:'11:45'}]}));
+  app.meta=metadata();app.page=app.module='appointments';app.mode='create';
+  app.draft={doctor_id:1,service_id:2,appointment_date:'2026-10-25'};
+  await app.loadSlots();
+  await app.change({target:{name:'start_time',value:'11:00',closest:()=>null}});
+  assert.equal(app.draft.end_time,'11:45');
+});
+
+test('patient profile links keep the selected patient and respect finance read access',async()=>{
+  const app=ui(async()=>({}));
+  app.meta=metadata();app.page=app.module='patients';app.mode='view';app.draft={id:31,status:'active'};
+  assert.match(app.relatedActions(),/data-page="outstanding-balances" data-id="31"/);
+  app.meta.permissions.finance.read=false;
+  assert.doesNotMatch(app.relatedActions(),/outstanding-balances/);
+  await app.click(click({business:'related',page:'appointments',id:'31'}));
+  assert.deepEqual(app.related,{page:'appointments',field:'patient_id',id:31});
+});
+
+test('invoice extras use integer cents and escape descriptions',()=>{
+  const app=ui(async()=>({}));
+  app.meta=metadata();app.page=app.module='outstanding-balances';app.mode='edit';
+  app.draft={quantity:2,unit_price_cents:'5.03',charges:[{description:'<fee>',quantity:3,unit_price_cents:'0.11'}]};
+  app.invoiceTotal();
+  assert.equal(app.draft.amount_cents,'10.39');
+  assert.match(app.chargeFields(false),/&lt;fee&gt;/);
+  assert.doesNotMatch(app.chargeFields(true),/data-business="remove-charge"/);
+});
+
+test('receipt and invoice print views expose identifiers and omit commission',t=>{
+  const app=ui(async()=>({}));app.meta=metadata();app.root.dataset={clinic:'Test Clinic'};
+  const oldWindow=globalThis.window,oldDocument=globalThis.document;
+  t.after(()=>{globalThis.window=oldWindow;globalThis.document=oldDocument;});
+  let sheet;
+  globalThis.document={createElement:()=>({remove(){}}),body:{append(node){sheet=node;}}};
+  globalThis.window={print(){}};
+  app.module='payments';
+  app.printRows([{receipt_number:'RCT-000123',commission_bps:'hidden'}],['receipt_number','commission_bps']);
+  assert.match(sheet.innerHTML,/RCT-000123/);
+  assert.doesNotMatch(sheet.innerHTML,/hidden/);
+  app.module='outstanding-balances';
+  app.printRows([{invoice_number:'INV-0123',commission_bps:'hidden'}],['invoice_number','commission_bps']);
+  assert.match(sheet.innerHTML,/INV-0123/);
+  assert.doesNotMatch(sheet.innerHTML,/hidden/);
 });

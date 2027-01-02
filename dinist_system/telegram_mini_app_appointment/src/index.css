@@ -1,4 +1,4 @@
-html { min-width: 320px; min-height: 100%; background: #edf0f4; font-family: 'Roboto', Arial, sans-serif; }
+html { min-width: 320px; min-height: 100%; background: var(--page); font-family: 'Roboto', Arial, sans-serif; }
 body { min-width: 320px; min-height: 100vh; margin: 0; font-family: inherit; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
 body, #root, button, input, textarea, select { font-family: inherit; }
 *::before, *::after { font-family: inherit; }

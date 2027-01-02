@@ -39,8 +39,12 @@ Route::middleware(['auth', EnsureEmployeeIsActive::class, ClinicAccess::class])-
     Route::view('/admin', 'admin')->name('admin');
     Route::apiResource('/admin/employees', EmployeeController::class);
     // Keep appointment review and delivery logs within the authenticated clinic.
+    Route::get('/admin/appointments/availability', [AppointmentController::class, 'availability']);
+    Route::post('/admin/appointments/{appointment}/start', [AppointmentController::class, 'start'])->whereNumber('appointment');
+    Route::post('/admin/appointments/{appointment}/no-show', [AppointmentController::class, 'noShow'])->whereNumber('appointment');
     Route::get('/admin/appointments', [AppointmentController::class, 'index']);
     Route::post('/admin/appointments', [AppointmentController::class, 'store']);
+    Route::post('/admin/appointments/{appointment}/check-in', [AppointmentController::class, 'checkIn'])->whereNumber('appointment');
     Route::post('/admin/appointments/{appointment}/complete', [AppointmentController::class, 'complete'])->whereNumber('appointment');
     Route::post('/admin/appointments/{appointment}/decision', [AppointmentController::class, 'decide'])->whereNumber('appointment');
     Route::post('/admin/appointments/{appointment}/requests', [AppointmentController::class, 'requestChange'])->whereNumber('appointment');

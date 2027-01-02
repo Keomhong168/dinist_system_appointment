@@ -449,3 +449,75 @@ html[lang="en"] .staff-login-languages::before { transform: translateX(100%); }
     }
 }
 @keyframes admin-page-shimmer { to { background-position: 0 0; } }
+
+/* Full-width new patient form. Keep the existing stacked layout on phones. */
+.patient-registration .form-card { padding: clamp(14px, 2vh, 22px); }
+.patient-registration .form-grid { gap: clamp(10px, 1.6vh, 16px) 18px; }
+.patient-registration .form-field { min-width: 0; line-height: 1.65; letter-spacing: normal; }
+.patient-registration .patient-profile { gap: 14px; margin-bottom: 14px; padding-bottom: 14px; }
+.patient-registration .patient-photo-preview { width: 64px; height: 64px; }
+.patient-registration .form-actions { margin-top: 16px; padding-top: 14px; }
+@media (min-width: 801px) {
+  .patient-registration .patient-profile-details { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 22px; }
+  .patient-registration .patient-photo-actions { grid-area: 1 / 2 / 3 / 3; margin: 0; }
+  .patient-registration .form-field.wide { grid-column: auto; }
+  .patient-registration textarea { height: 37px; resize: vertical; }
+}
+
+.clinic-desk {
+  --desk-ink: #183652;
+  --desk-accent: #07695f;
+  --desk-gap: 16px;
+  --desk-radius: 16px;
+  --desk-font: inherit;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: var(--desk-gap);
+  color: var(--desk-ink);
+  font-family: var(--desk-font);
+  line-height: 1.65;
+  letter-spacing: normal;
+}
+.clinic-desk .card { margin: 0; border-radius: var(--desk-radius); min-width: 0; }
+.clinic-desk .desk-panel, .desk-metrics > div { padding: clamp(14px,2vw,24px); }
+.desk-panel header, .desk-actions, .desk-panel article {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+}
+.desk-panel header, .desk-panel article { justify-content: space-between; }
+.desk-panel h2 { font-size: 1.1rem; line-height: 1.65; margin: 0; }
+.desk-queue, .desk-chart { max-height: 23rem; overflow: auto; margin-top: 12px; }
+.desk-panel article { padding: 14px 0; border-top: 1px solid #dee8ed; overflow-wrap: anywhere; }
+.desk-panel article > div:first-of-type { flex: 1 1 190px; min-width: 0; }
+.desk-panel small, .queue-empty { display: block; color: #51667a; }
+.desk-panel time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.desk-state { background: #def6ee; color: var(--desk-accent); padding: 4px 12px; border-radius: 20px; }
+.clinic-desk .btn { height: auto; min-height: 40px; line-height: 1.65; white-space: normal; }
+.clinic-desk .desk-metrics, .desk-plots { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: var(--desk-gap); margin: 0; }
+.desk-plots { grid-template-columns: repeat(auto-fit,minmax(min(100%,350px),1fr)); }
+.desk-metrics strong { display: block; font-size: 1.5rem; overflow-wrap: anywhere; color: var(--desk-accent); }
+.desk-chart > div { display: grid; grid-template-columns: minmax(0,1fr) 36% minmax(0,1fr); align-items: center; gap: 8px; padding: 7px 0; font-size: .85rem; overflow-wrap: anywhere; }
+.desk-chart i { background: var(--desk-accent); border-radius: 4px; height: 12px; }
+.desk-chart b { text-align: right; }
+.clinic-desk :focus-visible { outline: 3px solid #1263bb; outline-offset: 2px; }
+@media (max-width: 620px) {
+  .desk-panel article > .desk-actions { width: 100%; }
+  .desk-chart > div { grid-template-columns: 1fr 22% 1fr; }
+}
+.desk-search input { display:block; width: min(100%,32rem); margin-top: 6px; padding: 10px 14px; background: white; border: 1px solid #8297a9; border-radius: 10px; font: inherit; }
+
+.clinic-print { display:none }
+@media print {
+  body:has(.clinic-print) > :not(.clinic-print) { display:none !important }
+  body:has(.clinic-print) { overflow:visible; height:auto; background:white }
+  .clinic-print { display:block; color:#111; line-height:1.7; font-family:'Noto Sans Khmer',sans-serif }
+  .clinic-print dl { display:grid; grid-template-columns:1fr 2fr }
+  .clinic-print dd { margin:0; overflow-wrap:anywhere }
+  .clinic-print table { width:100%; min-width:0; border-collapse:collapse }
+  .clinic-print td,.clinic-print th { white-space:normal; padding:6px; border-bottom:1px solid #aaa }
+}
+
+.clinic-confirm { width:min(400px,92vw); border:0; border-radius:14px; padding:24px; color:var(--ink); font:inherit; box-shadow:0 18px 60px #0b204433; }
+.clinic-confirm::backdrop { background:#10203875; }
+.clinic-confirm h2 { font-size:1rem; white-space:pre-line; line-height:1.7; overflow-wrap:anywhere; margin:0 0 20px; }
+.clinic-confirm .business-actions { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; }
+.clinic-confirm button:focus-visible { outline:3px solid #2563a8; outline-offset:3px; }

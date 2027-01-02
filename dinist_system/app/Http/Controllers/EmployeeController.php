@@ -12,7 +12,7 @@ use Illuminate\Validation\ValidationException;
 
 class EmployeeController extends Controller
 {
-    // Active accounts share CRUD permissions until role restrictions are introduced.
+    // ClinicAccess checks employee list and management grants.
     public function index(): AnonymousResourceCollection
     {
         return EmployeeResource::collection(User::query()->orderByDesc('id')->get());
@@ -36,6 +36,7 @@ class EmployeeController extends Controller
     public function update(EmployeeRequest $request, User $employee): EmployeeResource
     {
         $data = $request->validated();
+        abort_if($employee->role === EmployeeRole::SuperAdmin && $request->user()->id !== $employee->id, 403);
         // Preserve the single active super admin without limiting other role permissions.
         if ($employee->role === EmployeeRole::SuperAdmin && ($data['role'] !== EmployeeRole::SuperAdmin->value || $data['status'] !== 'active')) {
             throw ValidationException::withMessages(['role' => 'The Super Admin must remain active and keep this role.']);

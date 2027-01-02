@@ -50,6 +50,74 @@ class ClinicBusinessTest extends TestCase
         return $this->createRecord('outstanding-balances', ['patient_id' => $patient['id'], 'service_id' => $service['id'], 'doctor_id' => $doctor->id, 'description' => 'Dental cleaning', 'amount_cents' => '100.00', 'discount_cents' => '10.00', 'issued_on' => now()->toDateString(), 'due_on' => now()->toDateString()]);
     }
 
+    public function test_staff_availability_obeys_closures_and_eligible_dentists(): void
+    {
+        $this->actor();
+        $dentist = User::factory()->create(['role' => 'dentist']);
+        $other = User::factory()->create(['role' => 'dentist']);
+        $service = $this->service();
+        $date = app(ClinicSettings::class)->now()->addDays(2)->toDateString();
+        $slot = ['doctor_id' => $dentist->id, 'service_id' => $service['id'], 'appointment_date' => $date];
+        $this->createRecord('service-dentists', ['service_id' => $service['id'], 'doctor_id' => $dentist->id, 'status' => 'active']);
+        $this->createRecord('closures', ['closed_on' => $date, 'start_time' => '09:00', 'end_time' => '10:00', 'reason' => 'Break', 'status' => 'active']);
+        $this->getJson('/admin/appointments/availability?'.http_build_query($slot))->assertOk()
+            ->assertJsonMissing(['start_time' => '08:45', 'end_time' => '09:15'])->assertJsonFragment(['start_time' => '10:00', 'end_time' => '10:30']);
+        $this->getJson('/admin/appointments/availability?'.http_build_query([...$slot, 'doctor_id' => $other->id]))->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson('/admin/appointments', $slot + ['service' => 'Test', 'patient_name' => 'Test', 'start_time' => '09:00', 'end_time' => '09:30'])->assertUnprocessable()->assertJsonValidationErrors('start_time');
+    }
+
+    public function test_dentist_assignment_and_no_show_transitions(): void
+    {
+        $this->actor();
+        $owner = User::factory()->create(['role' => 'dentist']);
+        $other = User::factory()->create(['role' => 'dentist']);
+        $patient = $this->patient();
+        $id = DB::table('clinic_appointments')->insertGetId(['doctor_id' => $owner->id, 'patient_id' => $patient['id'], 'patient_name' => 'Demo', 'service' => 'Exam', 'appointment_date' => app(ClinicSettings::class)->now()->subDay()->toDateString(), 'start_time' => '08:00', 'end_time' => '09:00', 'status' => 'confirmed']);
+        $this->actingAs($other)->getJson('/admin/appointments')->assertJsonCount(0, 'data');
+        $this->getJson('/admin/clinic/modules/patients')->assertJsonCount(0, 'data');
+        $this->getJson('/admin/clinic/bootstrap')->assertJsonCount(0, 'lookups.patients')->assertJsonCount(0, 'lookups.appointments');
+        $this->postJson("/admin/appointments/$id/no-show")->assertNotFound();
+        $this->postJson("/admin/appointments/$id/decision", ['decision' => 'approve'])->assertNotFound();
+        $this->getJson('/admin/employees')->assertForbidden();
+        $this->getJson('/admin/clinic/modules/payment-report')->assertForbidden();
+        $this->actingAs($owner)->getJson('/admin/clinic/modules/patients')->assertJsonCount(1, 'data');
+        $this->postJson("/admin/appointments/$id/no-show")->assertOk();
+        $this->postJson("/admin/appointments/$id/no-show")->assertConflict();
+        $this->assertDatabaseHas('clinic_appointments', ['id' => $id, 'status' => 'no_show']);
+    }
+
+    public function test_invoice_charges_are_validated_and_restored_in_decimal_units(): void
+    {
+        $this->actor();
+        $invoice = $this->invoice();
+        $url = '/admin/clinic/modules/outstanding-balances/'.$invoice['id'];
+        $invoice['charges'] = [['description' => 'Exam', 'quantity' => 2, 'unit_price_cents' => '10.25']];
+        $this->putJson($url, $invoice)->assertUnprocessable()->assertJsonValidationErrors('amount_cents');
+        $invoice['amount_cents'] = '120.50';
+        $this->putJson($url, $invoice)->assertOk()->assertJsonPath('data.charges.0.unit_price_cents', '10.25');
+        $this->getJson('/admin/clinic/modules/outstanding-balances')->assertOk()->assertJsonPath('data.0.balance_cents', '110.50');
+    }
+
+    public function test_reports_count_posted_payments_and_remaining_balance(): void
+    {
+        $this->actor();
+        $invoice = $this->invoice();
+        $day = app(ClinicSettings::class)->now()->toDateString();
+        $payment = $this->createRecord('payments', ['invoice_id' => $invoice['id'], 'amount_cents' => '10.40', 'paid_on' => $day, 'method' => 'cash']);
+        $this->assertStringStartsWith('RCT-', $payment['receipt_number']);
+        $base = '/admin/clinic/modules/';
+        $range = '?period=month&from=2000-01-01&to=2099-12-31';
+        foreach (['visit-report', 'registration-report', 'treatment-report', 'stock-report'] as $report) {
+            $this->getJson($base.$report.$range)->assertOk();
+        }
+        $this->getJson($base.'payment-report'.$range)->assertOk()->assertJsonPath('data.0.total_cents', '10.40');
+        $this->getJson($base.'balance-report'.$range)->assertOk()->assertJsonPath('data.0.balance_cents', '79.60');
+        $this->getJson('/admin/clinic/summary')->assertOk()->assertJsonPath('data.outstanding', 79.6);
+        $this->postJson($base.'payments/'.$payment['id'].'/actions', ['action' => 'reverse', 'reason' => 'Duplicate'])->assertOk();
+        $this->getJson($base.'payment-report'.$range)->assertJsonCount(0, 'data');
+        $this->getJson($base.'balance-report'.$range)->assertJsonPath('data.0.balance_cents', '90.00');
+    }
+
     public function test_guests_cannot_access_business_data(): void
     {
         $this->getJson('/admin/clinic/bootstrap')->assertUnauthorized();
@@ -82,6 +150,32 @@ class ClinicBusinessTest extends TestCase
     {
         $this->actor();
         $this->getJson('/admin/clinic/modules/'.$module)->assertOk()->assertJsonStructure(['data']);
+    }
+
+    public function test_registration_warns_before_reusing_a_cambodian_phone_and_allows_shared_contacts(): void
+    {
+        $this->actor();
+        $first = $this->patient();
+        $url = '/admin/clinic/modules/patients';
+        $second = ['first_name' => 'Chan', 'last_name' => 'Dara', 'phone' => '+855 12 345 678', 'gender' => 'Female', 'registered_on' => now()->toDateString(), 'status' => 'active'];
+        $this->postJson($url, [...$second, 'check_duplicate' => true])->assertUnprocessable()->assertJsonValidationErrors('matching_patients');
+        $this->assertDatabaseCount('clinic_patients', 1);
+        $this->postJson($url, $second)->assertCreated();
+        $this->getJson($url.'?search=012345678')->assertOk()->assertJsonCount(2, 'data');
+        $this->getJson($url.'?search=Dara%20Sok&gender=Male&telegram=unlinked')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $first['id']);
+        $this->getJson($url.'?telegram=linked')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson($url.'?search=PAT-00'.$first['id'])->assertOk()->assertJsonPath('data.0.id', $first['id']);
+    }
+
+    public function test_patient_list_uses_only_completed_visits_for_the_last_visit_date(): void
+    {
+        $this->actor();
+        $patient = $this->patient();
+        $doctor = User::factory()->create(['role' => 'dentist']);
+        foreach (['cancelled', 'pending', 'completed'] as $days => $status) {
+            DB::table('clinic_appointments')->insert(['patient_id' => $patient['id'], 'doctor_id' => $doctor->id, 'patient_name' => 'Sok Dara', 'service' => 'Cleaning', 'appointment_date' => now()->subDays($days)->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30', 'status' => $status]);
+        }
+        $this->getJson('/admin/clinic/modules/patients')->assertOk()->assertJsonPath('data.0.last_visit', now()->subDays(2)->toDateString());
     }
 
     public function test_patient_changes_persist_and_medical_records_reference_real_patients(): void
@@ -143,6 +237,23 @@ class ClinicBusinessTest extends TestCase
         $this->postJson('/admin/clinic/modules/material-usage/'.$usage['id'].'/actions', ['action' => 'reverse', 'reason' => 'Unused supplies'])->assertOk();
         $this->postJson('/admin/clinic/modules/material-usage/'.$usage['id'].'/actions', ['action' => 'reverse', 'reason' => 'Again'])->assertConflict();
         $this->getJson('/admin/clinic/modules/material-stock')->assertOk()->assertJsonPath('data.0.quantity', '10.000');
+    }
+
+    public function test_dashboard_limits_access_and_checks_in_only_once(): void
+    {
+        $actor = $this->actor('dentist');
+        $other = User::factory()->create(['role' => 'dentist']);
+        DB::table('clinic_staff_permissions')->insert(['user_id' => $actor->id, 'module' => 'finance', 'can_read' => false, 'can_write' => false]);
+        $visit = ['patient_name' => 'Demo', 'service' => 'Exam', 'appointment_date' => app(ClinicSettings::class)->now()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30', 'status' => 'confirmed'];
+        $own = DB::table('clinic_appointments')->insertGetId($visit + ['doctor_id' => $actor->id]);
+        $foreign = DB::table('clinic_appointments')->insertGetId($visit + ['doctor_id' => $other->id]);
+        $this->getJson('/admin/clinic/summary')->assertOk()->assertJsonMissingPath('data.payments')
+            ->assertJsonMissingPath('data.payment_days')->assertJsonCount(1, 'data.schedule')
+            ->assertJsonPath('data.schedule.0.id', $own)->assertJsonPath('data.visit_days.0.total', 1);
+        $this->postJson("/admin/appointments/$foreign/check-in")->assertNotFound();
+        $this->postJson("/admin/appointments/$own/check-in")->assertOk();
+        $this->postJson("/admin/appointments/$own/check-in")->assertConflict();
+        $this->assertDatabaseHas('clinic_appointments', ['id' => $own, 'status' => 'confirmed']);
     }
 
     public function test_expense_reversal_updates_cost_summary_and_dashboard_is_live(): void
@@ -265,9 +376,12 @@ class ClinicBusinessTest extends TestCase
         config(['services.telegram.bot_token' => '123:test_token']);
         Http::fake(['https://api.telegram.org/*' => Http::response(['ok' => true, 'result' => ['message_id' => 123]])]);
         $receptionist = $this->actor('receptionist');
+        $manager = User::factory()->create(['role' => 'super_admin']);
         $doctor = User::factory()->create(['role' => 'dentist']);
         $patient = $this->patient();
+        $this->actingAs($manager);
         $service = $this->service();
+        $this->actingAs($receptionist);
         $telegram = $this->telegramHeader();
         $this->getJson('/clinic/telegram/profile', $telegram)->assertForbidden();
 
@@ -280,7 +394,9 @@ class ClinicBusinessTest extends TestCase
         $this->postJson('/clinic/telegram/activate', ['code' => $access['activation_code']], $telegram)->assertUnprocessable();
 
         $day = app(ClinicSettings::class)->now()->addDays(2);
+        $this->actingAs($manager);
         $this->createRecord('working-hours', ['doctor_id' => $doctor->id, 'weekday' => $day->dayOfWeek, 'start_time' => '09:00', 'end_time' => '12:00', 'status' => 'active']);
+        $this->actingAs($receptionist);
         $slot = ['doctor_id' => $doctor->id, 'service_id' => $service['id'], 'appointment_date' => $day->toDateString()];
         $availability = '/clinic/telegram/availability?'.http_build_query($slot);
         $this->getJson($availability, $telegram)->assertOk()->assertJsonPath('data.0', ['start_time' => '09:00', 'end_time' => '09:30']);
@@ -316,7 +432,11 @@ class ClinicBusinessTest extends TestCase
             ->assertJsonPath('data.status', 'confirmed')->assertJsonPath('data.request_type', 'cancellation');
         $this->postJson("/admin/appointments/$appointment/decision", ['decision' => 'decline'])->assertOk();
 
-        $this->actingAs($doctor)->postJson("/admin/appointments/$appointment/complete", ['notes' => 'Private clinical note'])->assertOk();
+        $this->travelTo($day->copy()->setTime(9, 15));
+        $telegram = $this->telegramHeader();
+        $this->postJson("/admin/appointments/$appointment/check-in")->assertOk();
+        $this->actingAs($doctor)->postJson("/admin/appointments/$appointment/start")->assertOk();
+        $this->postJson("/admin/appointments/$appointment/complete", ['notes' => 'Private clinical note'])->assertOk();
         $invoice = DB::table('clinic_invoices')->where('appointment_id', $appointment)->value('id');
         $this->actingAs($receptionist);
         $this->createRecord('payments', ['invoice_id' => $invoice, 'amount_cents' => '40.00', 'method' => 'cash', 'paid_on' => now()->toDateString()]);
@@ -345,6 +465,11 @@ class ClinicBusinessTest extends TestCase
         $service = $this->service('12.50');
         $doctor = User::factory()->create(['role' => 'dentist']);
         $id = DB::table('clinic_appointments')->insertGetId(['patient_id' => $patient['id'], 'service_id' => $service['id'], 'doctor_id' => $doctor->id, 'patient_name' => 'Sok Dara', 'service' => 'Dental cleaning', 'appointment_date' => now()->toDateString(), 'start_time' => '09:00', 'end_time' => '09:30', 'status' => 'confirmed', 'created_at' => now(), 'updated_at' => now()]);
+        $this->travelTo(now()->setTime(5, 0));
+        DB::table('clinic_appointments')->where('id', $id)->update(['appointment_date' => app(ClinicSettings::class)->now()->toDateString()]);
+        $this->postJson('/admin/appointments/'.$id.'/complete')->assertConflict();
+        $this->postJson('/admin/appointments/'.$id.'/check-in')->assertOk();
+        $this->postJson('/admin/appointments/'.$id.'/start')->assertOk();
         $this->postJson('/admin/appointments/'.$id.'/complete', ['notes' => 'Treatment completed'])->assertOk()->assertJsonPath('data.status', 'completed');
         $this->postJson('/admin/appointments/'.$id.'/complete', [])->assertConflict();
         $this->assertDatabaseCount('clinic_treatments', 1);

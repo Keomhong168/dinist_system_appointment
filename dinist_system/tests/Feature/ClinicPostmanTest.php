@@ -29,6 +29,9 @@ class ClinicPostmanTest extends TestCase
                 $path = $replace($item['request']['url']);
                 $this->assertStringNotContainsString('{{', $path, $item['name']);
                 $payload = isset($item['request']['body']) ? json_decode($replace($item['request']['body']['raw']), true, 512, JSON_THROW_ON_ERROR) : [];
+                if (str_ends_with($path, '/check-in')) {
+                    $this->travelTo($date->copy()->setTime(5, 0));
+                }
                 $response = $this->json($item['request']['method'], $path, $payload, ['X-CSRF-TOKEN' => $vars['csrf_token']]);
                 $this->assertTrue($response->getStatusCode() >= 200 && $response->getStatusCode() < 300, $item['name'].': '.$response->getContent());
                 if ($path === '/login' && $item['request']['method'] === 'GET') {

@@ -26,6 +26,14 @@ class ClinicOperations
     public function present(array|object $row): array
     {
         $data = (array) $row;
+        if (isset($data['issued_on'],$data['id'],$data['amount_cents'])) {
+            $data['unit_price_cents'] ??= $data['amount_cents'];
+            $data['charges'] = array_map(fn ($line) => [...$line, 'unit_price_cents' => number_format($line['unit_price_cents'] / 100, 2, '.', '')], json_decode($data['charges'] ?? '[]', true, 512, JSON_THROW_ON_ERROR));
+            $data['invoice_number'] = sprintf('INV-%04d', $data['id']);
+        }
+        if (isset($data['paid_on'],$data['id'])) {
+            $data['receipt_number'] = sprintf('RCT-%06d', $data['id']);
+        }
         unset($data['photo_data'], $data['code_hash']);
         foreach ($data as $key => $value) {
             if (str_ends_with($key, '_cents') || $key === 'commission_bps') {
@@ -36,7 +44,7 @@ class ClinicOperations
             }
         }
         foreach (['quantity', 'minimum_stock'] as $key) {
-            if (isset($data[$key])) {
+            if (isset($data[$key]) && ! array_key_exists('issued_on', $data)) {
                 $data[$key] = number_format((float) $data[$key], 3, '.', '');
             }
         }
@@ -67,9 +75,37 @@ class ClinicOperations
         if ($definition['mode'] === 'report') {
             return ['data' => $this->report($module, $request), 'last_page' => 1];
         }
-        $query = DB::table($definition['table']);
+        $query = $module === 'patients' ? $this->settings->patients() : DB::table($definition['table']);
+        if ($doctor = $this->settings->dentistId()) {
+            if (in_array($module, ['patient-history', 'working-hours', 'service-dentists'], true)) {
+                $query->where('doctor_id', $doctor);
+            }
+            if ($module === 'closures') {
+                $query->where(fn ($q) => $q->whereNull('doctor_id')->orWhere('doctor_id', $doctor));
+            }
+            if ($module === 'patient-medical-history') {
+                $query->whereIn('patient_id', $this->settings->patients()->select('id'));
+            }
+        }
+        if ($request->filled('patient_id') && in_array($module, ['patient-history', 'patient-medical-history', 'outstanding-balances', 'access-codes'], true)) {
+            $query->where('patient_id', $request->integer('patient_id'));
+        }
+        if ($module === 'payments' && $request->filled('invoice_id')) {
+            $query->where('invoice_id', $request->integer('invoice_id'));
+        }
         if ($module === 'patients') {
             $query->select(array_merge(['id', 'status', 'telegram_user_id', 'created_at', 'updated_at'], array_column(array_filter($definition['fields'], fn ($f) => $f['type'] !== 'photo'), 'key')))->selectRaw('photo_data IS NOT NULL as has_photo');
+            $query->addSelect(['last_visit' => DB::table('clinic_appointments')
+                ->selectRaw('MAX(appointment_date)')
+                ->whereColumn('patient_id', 'clinic_patients.id')
+                ->where('status', 'completed')
+                ->where('appointment_date', '<=', $this->settings->now()->toDateString())]);
+            if (in_array($request->query('gender'), ['Male', 'Female', 'Other'], true)) {
+                $query->where('gender', $request->query('gender'));
+            }
+            if (in_array($request->query('telegram'), ['linked', 'unlinked'], true)) {
+                $query->whereNull('telegram_user_id', 'and', $request->query('telegram') === 'linked');
+            }
         }
         if ($module === 'outstanding-balances') {
             self::withInvoiceBalances($query);
@@ -86,6 +122,21 @@ class ClinicOperations
             $references = array_filter($definition['fields'], fn ($field) => (bool) $field['lookup']);
             $query->where(function (Builder $q) use ($fields, $references, $search, $definition, $module): void {
                 $q->whereRaw('1 = 0');
+                if ($module === 'patients') {
+                    if (preg_match('/^PAT-([0-9]+)$/i', $search, $match)) {
+                        $q->orWhere('id', (int) $match[1]);
+                    }
+                    $this->matchPatientPhone($q, $search);
+                    $parts = preg_split('/\s+/u', $search);
+                    if (count($parts) > 1) {
+                        $q->orWhere(function (Builder $names) use ($parts): void {
+                            foreach ($parts as $part) {
+                                $names->where(fn (Builder $name) => $name->where('first_name', 'like', "%{$part}%")
+                                    ->orWhere('last_name', 'like', "%{$part}%"));
+                            }
+                        });
+                    }
+                }
                 foreach ($fields as $field) {
                     $q->orWhere($definition['table'].'.'.$field['key'], 'like', '%'.$search.'%');
                 }
@@ -137,6 +188,17 @@ class ClinicOperations
         return $data;
     }
 
+    // Compare local and international Cambodian numbers without altering stored display text.
+    private function matchPatientPhone(Builder $query, string $phone): void
+    {
+        $digits = preg_replace('/[ +().-]/', '', $phone);
+        if (! ctype_digit($digits)) {
+            return;
+        }
+        $local = preg_replace('/^(855|0)/', '', $digits);
+        $query->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '+', ''), '-', ''), '(', ''), ')', ''), '.', '') IN (?, ?, ?)", [$digits, '0'.$local, '855'.$local]);
+    }
+
     public function save(string $module, array $input, ?int $id = null): array
     {
         $definition = $this->catalog->definition($module);
@@ -156,6 +218,13 @@ class ClinicOperations
         if ($module === 'payments') {
             $rules['reference'][] = Rule::unique('clinic_payments', 'reference');
         }
+        if ($module === 'outstanding-balances') {
+            $rules['charges'] = ['sometimes', 'array', 'list', 'max:30'];
+            $rules['charges.*'] = ['array:description,quantity,unit_price_cents'];
+            $rules['charges.*.description'] = ['required', 'string', 'max:255'];
+            $rules['charges.*.quantity'] = ['required', 'integer', 'between:1,1000'];
+            $rules['charges.*.unit_price_cents'] = ['required', 'numeric', 'min:0', 'max:999999999', 'regex:/^\d+(\.\d{1,2})?$/'];
+        }
         $data = Validator::make($input, $rules)->validate();
         foreach ($definition['fields'] as $field) {
             if ($field['scale'] !== 1 && isset($data[$field['key']])) {
@@ -163,9 +232,22 @@ class ClinicOperations
             }
         }
 
-        return DB::transaction(function () use ($module, $definition, $data, $id): array {
+        $checkPatient = $module === 'patients' && ! $id && ($input['check_duplicate'] ?? false) === true;
+
+        return DB::transaction(function () use ($module, $definition, $data, $id, $checkPatient): array {
             // A shared local write lock keeps stock, invoice and referenced edits consistent.
             DB::table('clinic_settings')->where('section', 'booking-rules')->lockForUpdate()->first();
+            if ($checkPatient) {
+                $matches = DB::table('clinic_patients')->whereRaw('1 = 0');
+                $this->matchPatientPhone($matches, $data['phone']);
+                if (! empty($data['date_of_birth'])) {
+                    $matches->orWhere(['first_name' => $data['first_name'], 'last_name' => $data['last_name'], 'date_of_birth' => $data['date_of_birth']]);
+                }
+                $ids = $matches->limit(5)->pluck('id');
+                if ($ids->isNotEmpty()) {
+                    throw ValidationException::withMessages(['matching_patients' => $ids->map(fn ($id) => 'PAT-'.str_pad((string) $id, 3, '0', STR_PAD_LEFT))->all()]);
+                }
+            }
             $existing = $id ? DB::table($definition['table'])->where('id', $id)->lockForUpdate()->first() : null;
             if ($id) {
                 abort_unless($existing, 404);
@@ -177,7 +259,7 @@ class ClinicOperations
             if ($definition['mode'] === 'fixed') {
                 $this->failIf($data['event'] !== $existing->event, 'event', 'The event name cannot be changed.');
                 if ($module === 'notification-templates') {
-                    preg_match_all('/\{([^}]+)\}/', $data['message'], $matches);
+                    preg_match_all('/\{([^}]+)\}/', $data['message'].' '.($data['message_km'] ?? ''), $matches);
                     $this->failIf((bool) array_diff($matches[1], ['patient', 'service', 'date', 'time', 'timezone', 'clinic', 'status', 'doctor']), 'message', 'Unknown template placeholder.');
                 }
             }
@@ -200,11 +282,25 @@ class ClinicOperations
                     $this->failIf(! $image || ! in_array($image[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) || strlen($bytes) > 2097152 || $image[0] > 8000 || $image[1] > 8000, 'photo_data', 'Use a valid image up to 2 MB and 8000 pixels.');
                 }
             }
+            if ($module === 'closures' && $data['status'] === 'active') {
+                $conflict = DB::table('clinic_appointments')->where('appointment_date', $data['closed_on'])->where('status', 'confirmed')
+                    ->when($data['doctor_id'] ?? null, fn ($q, $id) => $q->where('doctor_id', $id))
+                    ->whereRaw('SUBSTR(start_time,1,5) < ? AND SUBSTR(end_time,1,5) > ?', [$data['end_time'], $data['start_time']])->exists();
+                $this->failIf($conflict, 'closed_on', __('workflow.conflict'));
+            }
             if ($module === 'working-hours') {
                 $overlap = DB::table('clinic_working_hours')->where('doctor_id', $data['doctor_id'])->where('weekday', $data['weekday'])->where('status', 'active')->when($id, fn ($q) => $q->where('id', '!=', $id))->where('start_time', '<', $data['end_time'])->where('end_time', '>', $data['start_time'])->exists();
                 $this->failIf($data['status'] === 'active' && $overlap, 'start_time', 'Working hours overlap another shift.');
             }
             if ($module === 'outstanding-balances') {
+                $lines = isset($data['charges']) ? array_map(fn ($line) => [...$line, 'quantity' => (int) $line['quantity'], 'unit_price_cents' => $this->scaled($line['unit_price_cents'])], $data['charges']) : json_decode($existing->charges ?? '[]', true, 512, JSON_THROW_ON_ERROR);
+                $data['charges'] = json_encode($lines, JSON_THROW_ON_ERROR);
+                $extra = array_sum(array_map(fn ($line) => $line['quantity'] * $line['unit_price_cents'], $lines));
+                $data['quantity'] ??= 1;
+                if (! isset($data['unit_price_cents']) && $data['quantity'] == 1) {
+                    $data['unit_price_cents'] = $data['amount_cents'];
+                }
+                $this->failIf(! isset($data['unit_price_cents']) || $data['amount_cents'] !== $data['unit_price_cents'] * $data['quantity'] + $extra, 'amount_cents', __('workflow.total'));
                 $this->failIf($data['discount_cents'] > $data['amount_cents'], 'discount_cents', 'Discount cannot exceed the invoice amount.');
                 $this->failIf($data['due_on'] < $data['issued_on'], 'due_on', 'Due date must be on or after invoice date.');
                 if ($id) {
@@ -212,7 +308,7 @@ class ClinicOperations
                     $this->failIf(DB::table('clinic_payments')->where('invoice_id', $id)->exists(), 'amount_cents', 'An invoice with payments is immutable. Reverse payments and void it if needed.');
                 }
                 $service = DB::table('clinic_services')->find($data['service_id']);
-                $data += ['commission_bps' => $service->commission_bps, 'currency' => 'USD', 'status' => 'active'];
+                $data += ['commission_bps' => $existing->commission_bps ?? $service->commission_bps, 'currency' => 'USD', 'status' => 'active'];
                 $this->uniqueAppointment('clinic_invoices', $data, $id);
             }
             if ($module === 'patient-history') {
@@ -293,6 +389,12 @@ class ClinicOperations
     private function saveSettings(string $section, array $data): array
     {
         $previous = $this->settings->get($section);
+        if ($section === 'clinic-settings' && ! empty($data['logo'])) {
+            $valid = preg_match('~^data:image/(png|jpeg|webp);base64,(.+)$~D', $data['logo'], $parts);
+            $bytes = $valid ? base64_decode($parts[2], true) : false;
+            $image = $bytes ? @getimagesizefromstring($bytes) : false;
+            $this->failIf(! $image || $image['mime'] !== 'image/'.$parts[1] || strlen($bytes) > 2097152 || max($image[0], $image[1]) > 8000, 'logo', __('workflow.image'));
+        }
         if ($section === 'telegram-bot') {
             $data['bot_token'] = empty($data['bot_token']) ? ($previous['bot_token'] ?? null) : Crypt::encryptString($data['bot_token']);
         }
@@ -346,6 +448,12 @@ class ClinicOperations
                 $changes['telegram_user_id'] = null;
                 DB::table('clinic_access_codes')->where('patient_id', $id)->whereNull('used_at')->whereNull('revoked_at')->update(['revoked_at' => now(), 'updated_at' => now()]);
             } elseif ($definition['mode'] === 'crud') {
+                if ($action === 'restore' && in_array($module, ['working-hours', 'closures'], true)) {
+                    $values = $this->present($row);
+                    $values['status'] = 'active';
+
+                    return $this->save($module, $values, $id);
+                }
                 abort_unless(in_array($action, ['archive', 'restore'], true), 422);
                 $changes['status'] = $action === 'archive' ? 'archived' : 'active';
             } else {
@@ -363,11 +471,11 @@ class ClinicOperations
 
         return [
             'staff' => DB::table('users')->whereIn('role', ['dentist', 'receptionist'])->get(['id', 'name', 'role', 'status'])->map(fn ($s) => ['value' => (string) $s->id, 'label' => $s->name.' · '.$s->role, 'active' => $s->status === 'active'])->all(),
-            'patients' => DB::table('clinic_patients')->limit(5000)->get(['id', 'first_name', 'last_name', 'status'])->map(fn ($p) => ['value' => (string) $p->id, 'label' => 'PAT-'.str_pad((string) $p->id, 3, '0', STR_PAD_LEFT).' · '.$p->first_name.' '.$p->last_name, 'active' => $p->status === 'active'])->all(),
+            'patients' => $this->settings->patients()->limit(5000)->get(['id', 'first_name', 'last_name', 'status'])->map(fn ($p) => ['value' => (string) $p->id, 'label' => 'PAT-'.str_pad((string) $p->id, 3, '0', STR_PAD_LEFT).' · '.$p->first_name.' '.$p->last_name, 'active' => $p->status === 'active'])->all(),
             'doctors' => DB::table('users')->where('role', 'dentist')->get(['id', 'name', 'status'])->map(fn ($d) => ['value' => (string) $d->id, 'label' => $d->name, 'active' => $d->status === 'active'])->all(),
             'services' => DB::table('clinic_services')->orderBy('id')->limit(5000)->get(['id', 'name', 'status', 'price_cents', 'duration_minutes'])->map(fn ($s) => ['value' => (string) $s->id, 'label' => $s->name, 'active' => $s->status === 'active', 'price' => number_format($s->price_cents / 100, 2, '.', ''), 'duration' => $s->duration_minutes])->all(), 'categories' => $select('clinic_service_categories', 'name'),
             'materials' => $select('clinic_materials', 'name'),
-            'appointments' => DB::table('clinic_appointments')->whereIn('status', ['confirmed', 'completed'])->orderByDesc('id')->limit(5000)->get(['id', 'patient_name', 'appointment_date'])->map(fn ($a) => ['value' => (string) $a->id, 'label' => '#'.$a->id.' · '.$a->patient_name.' · '.$a->appointment_date])->all(),
+            'appointments' => DB::table('clinic_appointments')->when($this->settings->dentistId(), fn ($q, $id) => $q->where('doctor_id', $id))->whereIn('status', ['confirmed', 'completed'])->orderByDesc('id')->limit(5000)->get(['id', 'patient_name', 'appointment_date'])->map(fn ($a) => ['value' => (string) $a->id, 'label' => '#'.$a->id.' · '.$a->patient_name.' · '.$a->appointment_date])->all(),
             'invoices' => DB::table('clinic_invoices')->where('status', 'active')->limit(5000)->get(['id', 'description'])->map(fn ($i) => ['value' => (string) $i->id, 'label' => 'INV-'.str_pad((string) $i->id, 4, '0', STR_PAD_LEFT).' · '.$i->description])->all(),
         ];
     }
@@ -382,6 +490,39 @@ class ClinicOperations
     public function report(string $module, Request $request): array
     {
         [$from,$to] = $this->range($request);
+        if ($module === 'balance-report') {
+            return self::withInvoiceBalances(DB::table('clinic_invoices'))->where('status', 'active')
+                ->whereBetween('issued_on', [$from, $to])->whereRaw('amount_cents - discount_cents > COALESCE(p.paid_cents,0)')
+                ->orderBy('issued_on')->get()->map(fn ($r) => $this->present(['invoice_id' => $r->id, 'patient_id' => $r->patient_id, 'issued_on' => $r->issued_on, 'balance_cents' => $r->balance_cents]))->all();
+        }
+        $reports = [
+            'visit-report' => ['clinic_appointments', 'appointment_date', 'status', null],
+            'registration-report' => ['clinic_patients', 'registered_on', 'status', null],
+            'treatment-report' => ['clinic_treatments', 'performed_on', 'doctor_id', 'active'],
+            'payment-report' => ['clinic_payments', 'paid_on', 'method', 'posted'],
+            'stock-report' => ['clinic_material_movements', 'occurred_on', 'type', 'posted'],
+        ];
+        if (isset($reports[$module])) {
+            [$table,$date,$category,$status] = $reports[$module];
+            $query = $module === 'registration-report' ? $this->settings->patients() : DB::table($table);
+            if ($status) {
+                $query->where('status', $status);
+            }
+            if ($this->settings->dentistId() && in_array($module, ['visit-report', 'treatment-report'], true)) {
+                $query->where('doctor_id', $this->settings->dentistId());
+            }
+            $period = $request->query('period') === 'month' ? "SUBSTR($date,1,7)" : $date;
+            $query->whereBetween($date, [$from, $to])->selectRaw("$period as period, $category, COUNT(*) as records")
+                ->groupByRaw("$period, $category")->orderBy('period')->orderBy($category);
+            if ($module === 'payment-report') {
+                $query->selectRaw('SUM(amount_cents) as total_cents');
+            }
+            if ($module === 'stock-report') {
+                $query->addSelect('material_id')->selectRaw('SUM(quantity) as quantity')->groupBy('material_id');
+            }
+
+            return $query->get()->map(fn ($r) => $this->present($r))->all();
+        }
         if ($module === 'cost-summary') {
             $cost = (int) DB::table('clinic_material_movements')->where('status', 'posted')->where('type', 'usage')->whereBetween('occurred_on', [$from, $to])->sum('cost_cents');
             $expenses = (int) DB::table('clinic_expenses')->where('status', 'posted')->whereBetween('spent_on', [$from, $to])->sum('amount_cents');
@@ -400,18 +541,59 @@ class ClinicOperations
     {
         [$from,$to] = $this->range($request);
         $today = $this->settings->now()->toDateString();
-        $appointments = DB::table('clinic_appointments');
+        $data = ['pending' => 0];
+        if ($this->settings->allowed('patients')) {
+            $data['patients'] = $this->settings->patients()->where('status', '!=', 'archived')->count();
+        }
+        if ($this->settings->allowed('appointments')) {
+            $visits = DB::table('clinic_appointments');
+            if ($request->user()->role === EmployeeRole::Dentist) {
+                $visits->where('doctor_id', $request->user()->id);
+            }
+            $range = (clone $visits)->whereBetween('appointment_date', [$from, $to]);
+            $data['completed_today'] = (clone $visits)->where('appointment_date', $today)->where('status', 'completed')->count();
+            $data['upcoming'] = (clone $visits)->where('status', 'confirmed')->whereNull('checked_in_at')->where(fn ($q) => $q->where('appointment_date', '>', $today)
+                ->orWhere(fn ($d) => $d->where('appointment_date', $today)->where('start_time', '>', $this->settings->now()->format('H:i:s'))))->count();
+            $data['recent_visits'] = (clone $visits)->orderByDesc('updated_at')->limit(5)->get(['id', 'patient_name', 'appointment_date', 'status', 'checked_in_at', 'started_at']);
+            $data['appointments'] = $range->count();
+            $data['completed'] = (clone $range)->where('status', 'completed')->count();
+            $data['visit_days'] = $range->selectRaw('appointment_date as day, count(*) as total')
+                ->groupBy('appointment_date')->orderBy('appointment_date')->get();
+            $data['pending'] = (clone $visits)->where('status', 'pending')->count();
+            $rows = $visits->join('users', 'users.id', '=', 'doctor_id')
+                ->select('clinic_appointments.id', 'patient_name', 'service', 'appointment_date', 'start_time',
+                    'clinic_appointments.status', 'request_type', 'checked_in_at', 'started_at', 'users.name as dentist')
+                ->orderBy('appointment_date')->orderBy('start_time')->orderBy('clinic_appointments.id');
+            $schedule = (clone $rows)->where('appointment_date', $today)->whereIn('clinic_appointments.status', ['pending', 'confirmed']);
+            $data['today'] = $schedule->count();
+            $requests = $rows->where(fn (Builder $query) => $query->where('clinic_appointments.status', 'pending')->orWhereNotNull('request_type'));
+            $search = trim($request->string('search')->limit(100, '')->toString());
+            foreach (['schedule' => $schedule, 'requests' => $requests] as $key => $query) {
+                if ($search !== '') {
+                    $query->where(fn (Builder $match) => $match->where('patient_name', 'like', "%$search%")
+                        ->orWhere('users.name', 'like', "%$search%")->orWhere('service', 'like', "%$search%"));
+                }
+                $pages = max(1, (int) ceil($query->count() / 8));
+                $page = min($pages, max(1, $request->integer($key.'_page', 1)));
+                $data[$key.'_pagination'] = ['page' => $page, 'pages' => $pages];
+                $data[$key] = $query->forPage($page, 8)->get();
+            }
+        }
+        if ($this->settings->allowed('finance')) {
+            $days = DB::table('clinic_payments')->where('status', 'posted')->whereBetween('paid_on', [$from, $to])
+                ->selectRaw('paid_on as day, sum(amount_cents) as total')->groupBy('paid_on')->orderBy('paid_on')->get();
+            $data['payments'] = number_format($days->sum('total') / 100, 2, '.', '');
+            $data['payment_days'] = $days;
+            $data['revenue_today'] = DB::table('clinic_payments')->where('status', 'posted')->where('paid_on', $today)->sum('amount_cents') / 100;
+            $data['outstanding'] = DB::query()->fromSub(self::withInvoiceBalances(DB::table('clinic_invoices'))->where('status', 'active'), 'balances')->sum('balance_cents') / 100;
+        }
+        if ($this->settings->allowed('inventory')) {
+            $stock = DB::table('clinic_materials')->where('status', 'active')->whereColumn('quantity', '<=', 'minimum_stock');
+            $data['low_stock'] = $stock->count();
+            $data['materials'] = $stock->orderBy('quantity')->limit(5)->get(['name', 'quantity', 'minimum_stock']);
+        }
 
-        return [
-            'patients' => DB::table('clinic_patients')->where('status', '!=', 'archived')->count(), 'active_patients' => DB::table('clinic_patients')->where('status', 'active')->count(),
-            'doctors' => DB::table('users')->where('role', 'dentist')->where('status', 'active')->count(), 'staff' => DB::table('users')->where('role', '!=', 'dentist')->where('status', 'active')->count(),
-            'appointments' => (clone $appointments)->whereBetween('appointment_date', [$from, $to])->count(), 'pending' => (clone $appointments)->where('status', 'pending')->count(),
-            'completed' => (clone $appointments)->where('status', 'completed')->whereBetween('appointment_date', [$from, $to])->count(),
-            'payments' => number_format(DB::table('clinic_payments')->where('status', 'posted')->whereBetween('paid_on', [$from, $to])->sum('amount_cents') / 100, 2, '.', ''),
-            'today' => (clone $appointments)->where('appointment_date', $today)->whereIn('status', ['pending', 'confirmed'])->count(),
-            'recent' => (clone $appointments)->orderByDesc('appointment_date')->limit(5)->get()->all(),
-            'low_stock' => DB::table('clinic_materials')->where('status', 'active')->whereColumn('quantity', '<=', 'minimum_stock')->count(),
-        ];
+        return $data;
     }
 
     private function failIf(bool $condition, string $field, string $message): void

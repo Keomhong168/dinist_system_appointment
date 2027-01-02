@@ -6,6 +6,7 @@ use App\EmployeeRole;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
@@ -15,6 +16,16 @@ class EmployeeAccountTest extends TestCase
     use LazilyRefreshDatabase;
 
     // Cover real account behavior independently of the prototype patient modules.
+    private function staffManager(string $role = 'receptionist'): User
+    {
+        $actor = User::factory()->create(['role' => $role]);
+        if ($role !== 'super_admin') {
+            DB::table('clinic_staff_permissions')->insert(['user_id' => $actor->id, 'module' => 'staff', 'can_read' => true, 'can_write' => true]);
+        }
+
+        return $actor;
+    }
+
     private function payload(array $overrides = []): array
     {
         return array_replace(['name' => 'Clinic Employee', 'email' => 'employee@example.test', 'role' => 'dentist', 'status' => 'active', 'password' => 'ValidPassword123!', 'password_confirmation' => 'ValidPassword123!'], $overrides);
@@ -48,7 +59,7 @@ class EmployeeAccountTest extends TestCase
 
     public function test_missing_fields_are_rejected_without_creating_an_account(): void
     {
-        $actor = User::factory()->create();
+        $actor = $this->staffManager();
         $this->actingAs($actor)->postJson('/admin/employees', [])->assertUnprocessable()->assertJsonValidationErrors(['name', 'email', 'role', 'status', 'password']);
         $this->assertDatabaseCount('users', 1);
     }
@@ -136,11 +147,11 @@ class EmployeeAccountTest extends TestCase
     #[TestWith(['super_admin'])]
     #[TestWith(['dentist'])]
     #[TestWith(['receptionist'])]
-    public function test_every_role_can_create_an_employee_with_full_access(string $role): void
+    public function test_delegated_manager_can_create_a_dentist_with_limited_access(string $role): void
     {
-        $actor = User::factory()->create(['role' => $role]);
+        $actor = $this->staffManager($role);
 
-        $response = $this->actingAs($actor)->postJson('/admin/employees', $this->payload())->assertCreated()->assertJsonPath('data.role', 'dentist')->assertJsonPath('data.permissions', ['*'])->assertJsonMissingPath('data.password');
+        $response = $this->actingAs($actor)->postJson('/admin/employees', $this->payload())->assertCreated()->assertJsonPath('data.role', 'dentist')->assertJsonMissing(['permissions' => ['*']])->assertJsonPath('data.permissions', fn ($rules) => in_array('appointments:read', $rules, true) && ! in_array('staff:write', $rules, true))->assertJsonMissingPath('data.password');
 
         $employee = User::findOrFail($response->json('data.id'));
         $this->assertTrue(Hash::check('ValidPassword123!', $employee->password));
@@ -151,7 +162,7 @@ class EmployeeAccountTest extends TestCase
     #[TestWith(['receptionist'])]
     public function test_both_regular_roles_can_update_other_accounts(string $role): void
     {
-        $actor = User::factory()->create(['role' => $role]);
+        $actor = $this->staffManager($role);
         $employee = User::factory()->create();
         $oldHash = $employee->password;
 
@@ -163,7 +174,7 @@ class EmployeeAccountTest extends TestCase
 
     public function test_password_updates_are_hashed(): void
     {
-        $actor = User::factory()->create();
+        $actor = $this->staffManager();
         $employee = User::factory()->create();
 
         $this->actingAs($actor)->putJson('/admin/employees/'.$employee->id, $this->payload())->assertOk();
@@ -175,7 +186,7 @@ class EmployeeAccountTest extends TestCase
     #[TestWith(['receptionist'])]
     public function test_regular_roles_can_archive_and_restore_another_account(string $role): void
     {
-        $actor = User::factory()->create(['role' => $role]);
+        $actor = $this->staffManager($role);
         $employee = User::factory()->create();
         $this->actingAs($actor)->deleteJson('/admin/employees/'.$employee->id)->assertNoContent();
         $this->assertDatabaseHas('users', ['id' => $employee->id, 'status' => 'archived']);
@@ -186,7 +197,7 @@ class EmployeeAccountTest extends TestCase
 
     public function test_singleton_super_admin_cannot_be_archived(): void
     {
-        $actor = User::factory()->create();
+        $actor = $this->staffManager();
         $superAdmin = User::factory()->create(['role' => EmployeeRole::SuperAdmin]);
 
         $this->actingAs($actor)->deleteJson('/admin/employees/'.$superAdmin->id)->assertUnprocessable()->assertJsonPath('errors.role.0', 'The Super Admin account cannot be archived.');
@@ -246,7 +257,7 @@ class EmployeeAccountTest extends TestCase
     #[TestWith(['password_confirmation', 'mismatch'])]
     public function test_invalid_account_fields_return_422(string $field, string $value): void
     {
-        $actor = User::factory()->create();
+        $actor = $this->staffManager();
         $errorField = $field === 'password_confirmation' ? 'password' : $field;
 
         $this->actingAs($actor)->postJson('/admin/employees', $this->payload([$field => $value]))->assertUnprocessable()->assertJsonValidationErrors($errorField);
@@ -256,14 +267,15 @@ class EmployeeAccountTest extends TestCase
 
     public function test_duplicate_email_is_rejected(): void
     {
-        $actor = User::factory()->create(['email' => 'employee@example.test']);
+        $actor = $this->staffManager();
+        $actor->update(['email' => 'employee@example.test']);
 
         $this->actingAs($actor)->postJson('/admin/employees', $this->payload())->assertUnprocessable()->assertJsonPath('errors.email.0', 'This value is already in use.');
     }
 
     public function test_account_list_never_exposes_password_hashes(): void
     {
-        $actor = User::factory()->create();
+        $actor = $this->staffManager();
 
         $this->actingAs($actor)->getJson('/admin/employees')->assertOk()->assertJsonMissingPath('data.0.password')->assertJsonMissingPath('data.0.remember_token')->assertJsonMissingPath('data.0.super_admin_slot');
     }

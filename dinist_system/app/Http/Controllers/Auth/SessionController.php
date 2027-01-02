@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\ClinicSettings;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -23,7 +24,7 @@ class SessionController extends Controller
         if (in_array($language, ['km', 'en'], true)) {
             cookie()->queue('staff_language', $language, 525600, '/', null, $request->isSecure(), false);
         } else {
-            $language = $request->cookie('staff_language', $request->session()->get('employee_login_language'));
+            $language = $request->cookie('staff_language', $request->session()->get('employee_login_language', app(ClinicSettings::class)->get('clinic-settings')['language'] ?? 'km'));
         }
         $language = $language === 'en' ? 'en' : 'km';
         $request->session()->put('employee_login_language', $language);
@@ -36,7 +37,7 @@ class SessionController extends Controller
     public function store(Request $request): JsonResponse|RedirectResponse
     {
         // The login switcher can change language without a new GET request.
-        $language = $request->cookie('staff_language', $request->session()->get('employee_login_language'));
+        $language = $request->cookie('staff_language', $request->session()->get('employee_login_language', app(ClinicSettings::class)->get('clinic-settings')['language'] ?? 'km'));
         app()->setLocale($request->expectsJson() || $language === 'en' ? 'en' : 'km');
         $credentials = $request->validate([
             'email' => ['required', 'email'],

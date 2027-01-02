@@ -27,7 +27,7 @@ class TelegramDelivery
         }
         if ($entry->event === 'reminder') {
             $appointment = DB::table('clinic_appointments')->find($entry->appointment_id);
-            if ($appointment->status !== 'confirmed' || $entry->event_key !== $appointment->id.':'.$appointment->revision.':reminder' || $appointment->appointment_date.' '.substr($appointment->start_time, 0, 5) <= app(ClinicSettings::class)->now()->format('Y-m-d H:i')) {
+            if ($appointment->checked_in_at || $appointment->status !== 'confirmed' || $entry->event_key !== $appointment->id.':'.$appointment->revision.':reminder' || $appointment->appointment_date.' '.substr($appointment->start_time, 0, 5) <= app(ClinicSettings::class)->now()->format('Y-m-d H:i')) {
                 DB::table('clinic_notification_logs')->where('id', $id)->update(['status' => 'skipped', 'error' => 'Reminder no longer applies to the current appointment.', 'updated_at' => now()]);
 
                 return;

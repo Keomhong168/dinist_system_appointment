@@ -22,12 +22,12 @@ class SendAppointmentReminders extends Command
         $until = $settings->now()->addHours((int) ($ruleHours ?? config('services.telegram.reminder_hours', 24)));
         $remindersEnabled = DB::table('clinic_notification_rules')->where('event', 'reminder')->value('status') === 'active' && DB::table('clinic_notification_templates')->where('event', 'reminder')->value('status') === 'active' && ($settings->get('telegram-bot')['enabled'] ?? true);
         if ($remindersEnabled) {
-            DB::table('clinic_appointments')->where('status', 'confirmed')->whereBetween('appointment_date', [$settings->now()->toDateString(), $until->toDateString()])->orderBy('id')->chunkById(100, function ($rows) use ($workflow, $until): void {
+            DB::table('clinic_appointments')->where('status', 'confirmed')->whereNull('checked_in_at')->whereBetween('appointment_date', [$settings->now()->toDateString(), $until->toDateString()])->orderBy('id')->chunkById(100, function ($rows) use ($workflow, $until): void {
                 foreach ($rows as $row) {
                     DB::transaction(function () use ($row, $workflow, $until): void {
                         $current = DB::table('clinic_appointments')->where('id', $row->id)->lockForUpdate()->first();
                         $start = $current->appointment_date.' '.substr($current->start_time, 0, 5);
-                        if ($current->status === 'confirmed' && $start > app(ClinicSettings::class)->now()->format('Y-m-d H:i') && $start <= $until->format('Y-m-d H:i')) {
+                        if ($current->status === 'confirmed' && ! $current->checked_in_at && $start > app(ClinicSettings::class)->now()->format('Y-m-d H:i') && $start <= $until->format('Y-m-d H:i')) {
                             $workflow->notification($current, 'reminder');
                         }
                     });

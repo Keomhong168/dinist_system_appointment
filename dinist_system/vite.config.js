@@ -20,12 +20,13 @@ export default defineConfig({
         tailwindcss(),
     ],
     server: {
+        port: 5217,
+        strictPort: true,
         ...(dockerDev ? {
             host: '0.0.0.0',
-            port: 5173,
-            strictPort: true,
-            origin: 'http://localhost:5173',
-            cors: { origin: /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/ },
+            origin: 'http://dinist-docker.localhost:5217',
+            hmr: { host: 'dinist-docker.localhost' },
+            cors: { origin: /^http:\/\/(dinist-docker\.localhost|localhost|127\.0\.0\.1)(:\d+)?$/ },
         } : {}),
         watch: {
             ...(dockerDev ? { usePolling: true } : {}),

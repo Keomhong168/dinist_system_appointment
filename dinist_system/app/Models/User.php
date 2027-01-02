@@ -12,7 +12,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
 // Store employee details on the existing login account.
-#[Fillable(['name', 'email', 'password', 'khmer_name', 'phone', 'joined_at', 'role', 'status'])]
+#[Fillable(['name', 'email', 'password', 'khmer_name', 'specialization', 'phone', 'joined_at', 'role', 'status'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {

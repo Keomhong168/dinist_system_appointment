@@ -2,6 +2,7 @@
 
 namespace App;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,16 @@ class ClinicSettings
     public function now(): Carbon
     {
         return now($this->timezone());
+    }
+
+    public function dentistId(): ?int
+    {
+        return auth()->user()?->role === EmployeeRole::Dentist ? auth()->id() : null;
+    }
+
+    public function patients(): Builder
+    {
+        return DB::table('clinic_patients')->when($this->dentistId(), fn ($q, $doctor) => $q->whereIn('id', DB::table('clinic_appointments')->select('patient_id')->where('doctor_id', $doctor)->whereNotIn('status', ['declined', 'cancelled'])));
     }
 
     public function allowed(string $module, bool $write = false): bool
